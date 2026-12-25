@@ -11,6 +11,11 @@ import { usePageSpeechData } from '../context/PageSpeechContext';
 import { ApprovedDoctorsCityMap } from '../components/doctors/ApprovedDoctorsCityMap';
 import { PageHeaderBand, type HeaderSummaryItem } from '../components/layout/PageHeaderBand';
 import {
+  DEMO_DOCTORS,
+  addDemoBookedSlotForDoctor,
+  getDemoBookedSlotsForDoctor,
+} from '../data/demoDoctors';
+import {
   isSessionExpiredError,
   toPlainServiceError,
   withTimeout,
@@ -44,6 +49,7 @@ interface DirectoryDoctor {
   doctor_user_id: string | null;
   name: string;
   speciality: string;
+  clinic_name?: string;
   city: string;
   languages: string[];
   consultation_mode: 'in_person' | 'online' | 'both';
@@ -55,6 +61,7 @@ interface DirectoryDoctor {
   slot_length_minutes: number;
   bio?: string;
   accepting_new_bookings?: boolean;
+  demo_availability?: WeeklyAvailabilityRule[];
 }
 
 interface PatientShareRequest {
@@ -161,6 +168,53 @@ export function DoctorsPage() {
     upcomingDates[upcomingDates.length - 1]?.dateKey ?? minBookingDateKey;
 
   const loadDirectory = useCallback(async () => {
+    // Guest Demo mode (not signed in): show the 4 in-memory sample doctors only, never write to Supabase
+    if (!user) {
+      const spec = specialityQuery.trim().toLowerCase();
+      const city = cityQuery.trim().toLowerCase();
+      const lang = languageQuery.trim().toLowerCase();
+      const todayDow = new Date().getDay();
+
+      const demoList: DirectoryDoctor[] = DEMO_DOCTORS.map((d) => {
+        const onlineAvail = d.consultation_mode === 'online' || d.consultation_mode === 'both';
+        const sameDayAvail = d.availability.some((r) => r.is_active && r.day_of_week === todayDow);
+        return {
+          doctor_user_id: d.id,
+          name: d.name,
+          speciality: d.speciality,
+          clinic_name: d.clinicName,
+          city: d.city,
+          languages: d.languages,
+          consultation_mode: d.consultation_mode,
+          gender: d.gender,
+          distance_km: null,
+          is_demo: true,
+          online_available: onlineAvail,
+          same_day_available: sameDayAvail,
+          slot_length_minutes: d.slot_length_minutes,
+          bio: d.summary,
+          accepting_new_bookings: true,
+          demo_availability: d.availability,
+        };
+      }).filter((d) => {
+        if (spec && !d.speciality.toLowerCase().includes(spec)) return false;
+        if (city && !d.city.toLowerCase().includes(city)) return false;
+        if (lang && !d.languages.some((l) => l.toLowerCase().includes(lang))) return false;
+        if (genderFilter !== 'any' && d.gender !== genderFilter) return false;
+        if (onlineOnly && !d.online_available) return false;
+        if (sameDayOnly && !d.same_day_available) return false;
+        return true;
+      });
+
+      setDoctors(demoList);
+      setRequests([]);
+      setDoctorLookup({});
+      setUsingFallbackSearch(false);
+      setErrorMsg(null);
+      setLoading(false);
+      return;
+    }
+
     if (!supabase) {
       setDoctors([]);
       setRequests([]);
@@ -394,7 +448,14 @@ export function DoctorsPage() {
 
   // Load weekly availability + privacy-safe booked slot ranges + leave dates ONLY (never notes)
   const loadDoctorSlots = useCallback(async (doc: DirectoryDoctor) => {
-    if (!supabase || !doc.doctor_user_id || doc.is_demo) {
+    if (doc.is_demo && doc.doctor_user_id) {
+      setBookingRules(doc.demo_availability ?? []);
+      setBookingBookedSlots(getDemoBookedSlotsForDoctor(doc.doctor_user_id));
+      setBookingTimeOff([]);
+      setLoadingSlots(false);
+      return;
+    }
+    if (!supabase || !doc.doctor_user_id) {
       setBookingRules([]);
       setBookingBookedSlots([]);
       setBookingTimeOff([]);
@@ -468,7 +529,7 @@ export function DoctorsPage() {
     setProfileDoctor(doc);
     setBookingDoctor(null);
     setSelectedDoctorForShare(null);
-    if (!doc.is_demo && doc.doctor_user_id && user) {
+    if (doc.is_demo || (doc.doctor_user_id && user)) {
       void loadDoctorSlots(doc);
     } else {
       setBookingRules([]);
@@ -478,7 +539,8 @@ export function DoctorsPage() {
   };
 
   const handleOpenBooking = (doc: DirectoryDoctor) => {
-    if (doc.is_demo || doc.accepting_new_bookings === false) return;
+    if (doc.accepting_new_bookings === false) return;
+    if (!doc.is_demo && !user) return;
     setSelectedDoctorForShare(null);
     setBookingDoctor(doc);
     setProfileDoctor(doc);
@@ -496,7 +558,7 @@ export function DoctorsPage() {
       bookedSlots: bookingBookedSlots,
       timeOffRanges: bookingTimeOff,
       acceptingNewBookings: bookingDoctor.accepting_new_bookings ?? true,
-      isDemo: bookingDoctor.is_demo,
+      isDemo: false,
     });
   }, [bookingDoctor, bookingDateKey, bookingRules, bookingBookedSlots, bookingTimeOff]);
 
@@ -507,14 +569,48 @@ export function DoctorsPage() {
 
   const handleBookSlot = async (event: FormEvent) => {
     event.preventDefault();
-    if (!supabase || !user || !bookingDoctor || !bookingDoctor.doctor_user_id) return;
-    if (bookingDoctor.is_demo) {
-      setErrorMsg('Demo doctors cannot receive bookings.');
-      return;
-    }
+    if (!bookingDoctor || !bookingDoctor.doctor_user_id) return;
     const chosenSlot = availableSlots.find((s) => s.startIso === selectedSlotStartIso);
     if (!chosenSlot) {
       setErrorMsg('Please select an available time slot first.');
+      return;
+    }
+
+    // Guest Demo in-memory booking: never writes to Supabase
+    if (bookingDoctor.is_demo && !user) {
+      addDemoBookedSlotForDoctor(bookingDoctor.doctor_user_id, {
+        slot_start: chosenSlot.startIso,
+        slot_end: chosenSlot.endIso,
+      });
+      setAppointments((prev) => [
+        ...prev,
+        {
+          id: `demo-booking-${Date.now()}`,
+          doctor_user_id: bookingDoctor.doctor_user_id!,
+          visit_type: bookingVisitType,
+          slot_start: chosenSlot.startIso,
+          slot_end: chosenSlot.endIso,
+          status: 'pending',
+          patient_note: bookingNote.trim(),
+          doctor_note: '',
+          suggested_start: null,
+          suggested_end: null,
+          jitsi_meeting_url:
+            bookingVisitType === 'online' ? 'https://meet.jit.si/paracetamol-demo-visit' : null,
+        },
+      ]);
+      setStatusMsg(
+        `Demo appointment booked in memory with ${bookingDoctor.name} (${VISIT_TYPE_LABELS[bookingVisitType]}).`,
+      );
+      setBookingDoctor(null);
+      setSelectedSlotStartIso('');
+      setBookingNote('');
+      return;
+    }
+
+    if (!supabase || !user) return;
+    if (bookingDoctor.is_demo) {
+      setErrorMsg('Demo doctors cannot receive bookings.');
       return;
     }
 
@@ -942,8 +1038,8 @@ export function DoctorsPage() {
         onSelectCity={(nextCity) => setCityQuery(nextCity)}
       />
 
-      {/* Slot booking panel for an approved real doctor */}
-      {bookingDoctor && user && !bookingDoctor.is_demo && (
+      {/* Slot booking panel for an approved real doctor or a Guest Demo sample doctor */}
+      {bookingDoctor && ((user && !bookingDoctor.is_demo) || (!user && bookingDoctor.is_demo)) && (
         <section
           aria-labelledby="book-slot-heading"
           className="rounded-[28px] border-2 border-primary bg-subtle p-6 space-y-5"
@@ -1244,9 +1340,18 @@ export function DoctorsPage() {
           </dl>
 
           {profileDoctor.is_demo ? (
-            <span className="inline-flex min-h-[44px] items-center rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-muted">
-              Demo doctor, cannot receive requests
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleOpenBooking(profileDoctor)}
+                className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary hover:bg-primary-hover"
+              >
+                Book demo slot
+              </button>
+              <span className="inline-flex min-h-[44px] items-center rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-muted">
+                Sample doctor · Kept in memory only
+              </span>
+            </div>
           ) : profileDoctor.accepting_new_bookings === false ? (
             <span className="inline-flex min-h-[44px] items-center rounded-full bg-caution-bg px-4 type-caption font-bold text-caution-fg">
               Not accepting bookings
@@ -1329,9 +1434,15 @@ export function DoctorsPage() {
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="type-heading text-ink">{doc.name}</h3>
-                      <span className="rounded-full bg-safe-bg px-3 py-0.5 type-caption font-bold text-safe-fg">
-                        Approved
-                      </span>
+                      {doc.is_demo ? (
+                        <span className="rounded-full bg-caution-bg px-3 py-0.5 type-caption font-bold text-caution-fg">
+                          Sample doctor
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-safe-bg px-3 py-0.5 type-caption font-bold text-safe-fg">
+                          Approved
+                        </span>
+                      )}
                       <span className="rounded-full bg-subtle px-3 py-0.5 text-[13px] font-bold text-primary">
                         {availabilityBadge}
                       </span>
@@ -1342,7 +1453,8 @@ export function DoctorsPage() {
                       )}
                     </div>
                     <p className="type-body text-ink">
-                      {doc.speciality} · {doc.city}
+                      {doc.speciality}
+                      {doc.clinic_name ? ` · ${doc.clinic_name}` : ''} · {doc.city}
                       {doc.gender !== 'not_specified' ? ` · ${GENDER_LABELS[doc.gender]}` : ''}
                     </p>
                     <p className="type-caption text-muted">
@@ -1384,6 +1496,16 @@ export function DoctorsPage() {
                     >
                       View profile
                     </button>
+
+                    {doc.is_demo && !user && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenBooking(doc)}
+                        className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                      >
+                        Book
+                      </button>
+                    )}
 
                     {user && (
                       <>

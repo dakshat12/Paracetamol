@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { Bell, Check, Clock, Video, X } from 'lucide-react';
 import { SidebarNav } from './SidebarNav';
 import { BottomTabBar } from './BottomTabBar';
 import { UtilityBar } from './UtilityBar';
@@ -11,10 +12,18 @@ import { SessionStatusBanner } from './SessionStatusBanner';
 import { PageListenBar } from './PageListenBar';
 import { SiteFooter } from './SiteFooter';
 import { useAppSettings } from '../../context/AppSettingsContext';
+import { useReminders } from '../../hooks/useReminders';
 
 export function AppShell() {
   const { announcement } = useAppSettings();
   const [searchOpen, setSearchOpen] = useState(false);
+  const {
+    activeReminders,
+    dismissReminder,
+    handleTakeDose,
+    handleSnoozeDose,
+    handleJoinVisit,
+  } = useReminders();
 
   // Open local search overlay with Ctrl+K / Cmd+K or "/" (when not typing in a field)
   useEffect(() => {
@@ -68,6 +77,70 @@ export function AppShell() {
           <GuestSampleBanner />
           <OfflineBanner />
           <SessionStatusBanner />
+          {activeReminders.length > 0 && (
+            <div
+              role="region"
+              aria-label="Active reminders"
+              aria-live="polite"
+              className="mx-auto w-full max-w-[1144px] space-y-2 px-3 pt-2 sm:px-6"
+            >
+              {activeReminders.map((reminder) => (
+                <div
+                  key={reminder.id}
+                  className="flex flex-col gap-3 rounded-[20px] border border-primary/40 bg-card p-4 shadow-[0_8px_24px_rgba(11,79,92,0.14)] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Bell className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="type-caption font-bold text-primary">{reminder.title}</p>
+                      <p className="type-body font-bold text-ink">{reminder.inAppBody}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {reminder.actions.includes('take') && (
+                      <button
+                        type="button"
+                        onClick={() => handleTakeDose(reminder)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-4 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                      >
+                        <Check className="h-4 w-4" aria-hidden="true" />
+                        <span>I took it</span>
+                      </button>
+                    )}
+                    {reminder.actions.includes('snooze') && (
+                      <button
+                        type="button"
+                        onClick={() => handleSnoozeDose(reminder)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
+                      >
+                        <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
+                        <span>Snooze 15 min</span>
+                      </button>
+                    )}
+                    {reminder.actions.includes('join') && reminder.joinUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleJoinVisit(reminder)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-4 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                      >
+                        <Video className="h-4 w-4" aria-hidden="true" />
+                        <span>Join</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => dismissReminder(reminder.id)}
+                      aria-label="Dismiss reminder"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border-subtle bg-canvas px-3 type-caption font-bold text-muted hover:bg-subtle hover:text-ink"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                      <span>Dismiss</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <main

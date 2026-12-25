@@ -28,6 +28,11 @@ import {
   type BrowserNotificationState,
   type OfflineSnapshot,
 } from '../lib/remindersAndOffline';
+import {
+  REMINDER_DOCTOR_VISITS_KEY,
+  REMINDER_SETTINGS_EVENT,
+  REMINDER_SHOW_MED_NAMES_KEY,
+} from '../lib/reminderScheduler';
 
 export function OfflineAndRemindersPage() {
   const { activeProfile, isSignedInMode } = useDemoFamily();
@@ -47,7 +52,26 @@ export function OfflineAndRemindersPage() {
       return false;
     }
   });
+  const [showMedNamesInNotifs, setShowMedNamesInNotifs] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(REMINDER_SHOW_MED_NAMES_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [doctorVisitReminders, setDoctorVisitReminders] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(REMINDER_DOCTOR_VISITS_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+
+  const notifyReminderSettingsChanged = () => {
+    window.dispatchEvent(new Event(REMINDER_SETTINGS_EVENT));
+  };
 
   const [caregiverPhone, setCaregiverPhone] = useState<string>(
     activeProfile.emergencyContactPhone || '',
@@ -152,6 +176,7 @@ export function OfflineAndRemindersPage() {
           // Ignore
         }
         setNotifEnabled(true);
+        notifyReminderSettingsChanged();
         setNotifFeedback(
           'Dose notifications are turned on while this app stays open. Try the test button below.',
         );
@@ -175,7 +200,34 @@ export function OfflineAndRemindersPage() {
       // Ignore
     }
     setNotifEnabled(false);
+    notifyReminderSettingsChanged();
     setNotifFeedback('In-app dose notifications paused.');
+  };
+
+  const handleToggleShowMedNames = () => {
+    setShowMedNamesInNotifs((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(REMINDER_SHOW_MED_NAMES_KEY, String(next));
+      } catch {
+        // Ignore
+      }
+      notifyReminderSettingsChanged();
+      return next;
+    });
+  };
+
+  const handleToggleDoctorVisitReminders = () => {
+    setDoctorVisitReminders((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(REMINDER_DOCTOR_VISITS_KEY, String(next));
+      } catch {
+        // Ignore
+      }
+      notifyReminderSettingsChanged();
+      return next;
+    });
   };
 
   const handleSendTestNotification = () => {
@@ -191,8 +243,11 @@ export function OfflineAndRemindersPage() {
     try {
       const sampleMed = nextPendingDose?.medicineName || activeProfile.medicines[0]?.name || 'Dolo 650';
       const demoPrefix = isDemo ? '[Demo data] ' : '';
+      const notifBody = showMedNamesInNotifs
+        ? `${activeProfile.shortName}: Time for ${sampleMed}. Information only, not medical advice.`
+        : 'Time for your medicine. Open Paracetamol to view your schedule.';
       new Notification(`${demoPrefix}Paracetamol test reminder`, {
-        body: `${activeProfile.shortName}: Time for ${sampleMed}. Information only, not medical advice.`,
+        body: notifBody,
         tag: 'paracetamol-test-reminder',
       });
       setNotifFeedback('Test notification sent. Check your device notification area.');
@@ -327,6 +382,63 @@ export function OfflineAndRemindersPage() {
             {notifFeedback}
           </p>
         )}
+
+        <p className="max-w-[62ch] rounded-[16px] border border-border-subtle bg-canvas p-4 type-caption text-muted">
+          Reminders work while Paracetamol is open on your phone. For appointments, also add them
+          to your calendar so you get an alert even when the app is closed.
+        </p>
+
+        <div className="space-y-3 border-t border-border-subtle pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-subtle bg-canvas p-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="type-body font-bold text-ink">
+                Show medicine names in notifications
+              </p>
+              <p className="type-caption text-muted">
+                Off by default for privacy. When off, notifications say Time for your medicine.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showMedNamesInNotifs}
+              onClick={handleToggleShowMedNames}
+              className={[
+                'inline-flex min-h-[48px] min-w-[84px] items-center justify-center rounded-full px-4 type-caption font-bold transition-colors',
+                showMedNamesInNotifs
+                  ? 'bg-primary text-on-primary'
+                  : 'border border-border-subtle bg-card text-ink',
+              ].join(' ')}
+            >
+              {showMedNamesInNotifs ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-subtle bg-canvas p-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="type-body font-bold text-ink">
+                Remind me before patient visits
+              </p>
+              <p className="type-caption text-muted">
+                For doctors: alerts 15 minutes before each accepted clinic or online visit.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={doctorVisitReminders}
+              onClick={handleToggleDoctorVisitReminders}
+              className={[
+                'inline-flex min-h-[48px] min-w-[84px] items-center justify-center rounded-full px-4 type-caption font-bold transition-colors',
+                doctorVisitReminders
+                  ? 'bg-primary text-on-primary'
+                  : 'border border-border-subtle bg-card text-ink',
+              ].join(' ')}
+            >
+              {doctorVisitReminders ? 'On' : 'Off'}
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* ================================================================= */}

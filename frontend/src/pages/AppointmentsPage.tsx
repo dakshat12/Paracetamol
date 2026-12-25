@@ -22,6 +22,8 @@ import {
   type VisitType,
 } from '../lib/appointmentsExport';
 import { triggerFileDownload } from '../lib/reportsExport';
+import { NOTIFICATION_PREF_STORAGE_KEY } from '../lib/remindersAndOffline';
+import { REMINDER_SETTINGS_EVENT } from '../lib/reminderScheduler';
 
 interface PatientAppointmentRow {
   id: string;
@@ -317,6 +319,12 @@ export function AppointmentsPage() {
     setNotifPermission(perm);
     setShowReminderExplain(false);
     if (perm === 'granted') {
+      try {
+        localStorage.setItem(NOTIFICATION_PREF_STORAGE_KEY, 'true');
+      } catch {
+        // Ignore
+      }
+      window.dispatchEvent(new Event(REMINDER_SETTINGS_EVENT));
       setReminderNotice('Appointment reminders enabled while the app is open.');
     } else {
       setReminderNotice(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FileText, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
+import { ExternalLink, FileText, MapPin, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
 import { useDemoFamily } from '../context/DemoFamilyContext';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
@@ -10,12 +10,16 @@ import {
   withTimeout,
 } from '../lib/plainErrors';
 import {
+  buildInsurerHospitalSearchUrl,
+  buildNearbyHospitalsMapsUrl,
   CLAIM_STATUS_LABELS,
   extractPolicyLast4,
+  findOfficialHospitalLocator,
   formatMaskedPolicyNumber,
   loadDemoClaims,
   loadDemoPolicies,
   OFFICIAL_ELIGIBILITY_LINKS,
+  OFFICIAL_HOSPITAL_LOCATORS,
   POLICY_TYPE_LABELS,
   saveDemoClaims,
   saveDemoPolicies,
@@ -74,6 +78,11 @@ export function InsurancePage() {
   const [claimStatus, setClaimStatus] = useState<ClaimStatus>('submitted');
   const [claimNotes, setClaimNotes] = useState('');
 
+  // Find hospitals card state
+  const [selectedInsurerForHospitals, setSelectedInsurerForHospitals] = useState('');
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyNotice, setNearbyNotice] = useState<string | null>(null);
+
   const policies = isSignedInMode ? signedInPolicies : demoPolicies;
   const claims = isSignedInMode ? signedInClaims : demoClaims;
 
@@ -82,6 +91,42 @@ export function InsurancePage() {
       setClaimPolicyId(policies[0].id);
     }
   }, [claimPolicyId, policies]);
+
+  useEffect(() => {
+    if (!selectedInsurerForHospitals && policies.length > 0) {
+      setSelectedInsurerForHospitals(policies[0].insurerName);
+    }
+  }, [selectedInsurerForHospitals, policies]);
+
+  const matchedHospitalLocator = findOfficialHospitalLocator(selectedInsurerForHospitals);
+
+  const handleOpenNearbyHospitals = () => {
+    setNearbyNotice(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      window.open(buildNearbyHospitalsMapsUrl(null), '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    setNearbyLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setNearbyLoading(false);
+        const url = buildNearbyHospitalsMapsUrl({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+        window.open(url, '_blank', 'noopener,noreferrer');
+      },
+      () => {
+        setNearbyLoading(false);
+        setNearbyNotice(
+          'Location was not shared. Opened general nearby hospitals search in Google Maps.',
+        );
+        window.open(buildNearbyHospitalsMapsUrl(null), '_blank', 'noopener,noreferrer');
+      },
+      { maximumAge: 60_000, timeout: 8000 },
+    );
+  };
 
   const loadSignedInInsurance = useCallback(async () => {
     if (!isSignedInMode || !supabase || !user) return;
@@ -449,6 +494,111 @@ export function InsurancePage() {
           {statusMsg}
         </div>
       )}
+
+      {/* Find hospitals for my insurance */}
+      <section
+        aria-labelledby="find-hospitals-heading"
+        className="rounded-[28px] border border-border-subtle bg-card p-5 sm:p-8 space-y-4"
+      >
+        <div className="space-y-1">
+          <h2 id="find-hospitals-heading" className="type-heading text-ink">
+            Find hospitals for my insurance
+          </h2>
+          <p className="max-w-[62ch] type-caption text-muted">
+            Check your insurer's official hospital list or look up nearby hospitals on Google
+            Maps.
+          </p>
+        </div>
+
+        <div className="max-w-md space-y-1.5">
+          <label
+            htmlFor="hospital-insurer-select"
+            className="block type-caption font-bold text-ink"
+          >
+            Choose your insurer or scheme
+          </label>
+          <select
+            id="hospital-insurer-select"
+            value={selectedInsurerForHospitals}
+            onChange={(e) => setSelectedInsurerForHospitals(e.target.value)}
+            className="min-h-[48px] w-full rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink"
+          >
+            <option value="">Pick an insurer or scheme</option>
+            {policies.length > 0 && (
+              <optgroup label="Your saved policies">
+                {policies.map((pol) => (
+                  <option key={pol.id} value={pol.insurerName}>
+                    {pol.insurerName}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="Common schemes and insurers">
+              {OFFICIAL_HOSPITAL_LOCATORS.map((item) => (
+                <option key={item.id} value={item.name}>
+                  {item.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </div>
+
+        {!selectedInsurerForHospitals && (
+          <p className="type-caption text-muted">
+            Pick an insurer or scheme above to check its hospital list.
+          </p>
+        )}
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {selectedInsurerForHospitals &&
+            (matchedHospitalLocator ? (
+              <a
+                href={matchedHospitalLocator.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full bg-primary px-5 type-caption font-bold text-on-primary no-underline hover:bg-primary-hover"
+              >
+                <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Open official hospital list</span>
+              </a>
+            ) : (
+              <a
+                href={buildInsurerHospitalSearchUrl(selectedInsurerForHospitals)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full bg-primary px-5 type-caption font-bold text-on-primary no-underline hover:bg-primary-hover"
+              >
+                <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Search on the insurer's website</span>
+              </a>
+            ))}
+
+          <button
+            type="button"
+            onClick={handleOpenNearbyHospitals}
+            disabled={nearbyLoading}
+            className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full border border-border-subtle bg-canvas px-5 type-caption font-bold text-ink hover:bg-subtle disabled:opacity-50"
+          >
+            <MapPin className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>{nearbyLoading ? 'Opening map...' : 'Hospitals near me'}</span>
+          </button>
+        </div>
+
+        {nearbyNotice && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="rounded-[16px] border border-border-subtle bg-subtle px-4 py-3 type-caption font-bold text-ink"
+          >
+            {nearbyNotice}
+          </p>
+        )}
+
+        <p className="rounded-[16px] border border-border-subtle bg-canvas p-4 type-caption text-muted">
+          Hospital lists change. Call the hospital and your insurer to confirm cashless treatment
+          before you go.
+        </p>
+      </section>
 
       {/* Policies section */}
       <section

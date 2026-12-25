@@ -39,6 +39,90 @@ export interface OfficialEligibilityLink {
   url: string;
 }
 
+export interface OfficialHospitalLocator {
+  id: string;
+  name: string;
+  keywords: string[];
+  url: string;
+}
+
+export const OFFICIAL_HOSPITAL_LOCATORS: OfficialHospitalLocator[] = [
+  {
+    id: 'pmjay',
+    name: 'Ayushman Bharat PM-JAY',
+    keywords: ['ayushman', 'pm-jay', 'pmjay', 'nha'],
+    url: 'https://hospitals.pmjay.gov.in/',
+  },
+  {
+    id: 'mjpjay',
+    name: 'Mahatma Jyotirao Phule Jan Arogya Yojana (MJPJAY)',
+    keywords: ['mjpjay', 'jeevandayee', 'mahatma jyotirao phule'],
+    url: 'https://www.jeevandayee.gov.in/',
+  },
+  {
+    id: 'star-health',
+    name: 'Star Health Insurance',
+    keywords: ['star health'],
+    url: 'https://www.starhealth.in/',
+  },
+  {
+    id: 'hdfc-ergo',
+    name: 'HDFC ERGO Health Insurance',
+    keywords: ['hdfc ergo', 'hdfc'],
+    url: 'https://www.hdfcergo.com/',
+  },
+  {
+    id: 'icici-lombard',
+    name: 'ICICI Lombard',
+    keywords: ['icici lombard', 'icici'],
+    url: 'https://www.icicilombard.com/',
+  },
+  {
+    id: 'niva-bupa',
+    name: 'Niva Bupa Health Insurance',
+    keywords: ['niva bupa', 'max bupa'],
+    url: 'https://www.nivabupa.com/',
+  },
+  {
+    id: 'care-health',
+    name: 'Care Health Insurance',
+    keywords: ['care health', 'religare'],
+    url: 'https://www.careinsurance.com/',
+  },
+  {
+    id: 'new-india',
+    name: 'The New India Assurance',
+    keywords: ['new india'],
+    url: 'https://www.newindia.co.in/',
+  },
+];
+
+export function findOfficialHospitalLocator(
+  insurerName: string,
+): OfficialHospitalLocator | null {
+  const lower = (insurerName || '').trim().toLowerCase();
+  if (!lower) return null;
+  return (
+    OFFICIAL_HOSPITAL_LOCATORS.find((item) =>
+      item.keywords.some((kw) => lower.includes(kw)),
+    ) ?? null
+  );
+}
+
+export function buildInsurerHospitalSearchUrl(insurerName: string): string {
+  const q = `${insurerName.trim()} network hospitals cashless`;
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+}
+
+export function buildNearbyHospitalsMapsUrl(
+  coords?: { lat: number; lng: number } | null,
+): string {
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    return `https://www.google.com/maps/search/hospitals/@${coords.lat.toFixed(4)},${coords.lng.toFixed(4)},14z`;
+  }
+  return 'https://www.google.com/maps/search/?api=1&query=hospitals+near+me';
+}
+
 export const POLICY_TYPE_LABELS: Record<PolicyType, string> = {
   private: 'Private health insurance',
   government_scheme: 'Government health scheme',
