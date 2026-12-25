@@ -1050,11 +1050,11 @@ export function DoctorDashboardPage({
                           <div className="space-y-3">
                             <div className="rounded-[14px] bg-subtle p-3 type-caption space-y-1">
                               <p className="font-bold text-ink">
-                                {stats.adherencePercent}% taken ({stats.taken}/{stats.total})
+                                {stats.onTimePercent}% taken ({stats.taken}/{stats.total})
                               </p>
                               <p className="text-muted">
-                                Current streak: {streakStats.currentStreakDays}d · Best:{' '}
-                                {streakStats.longestStreakDays}d
+                                Current streak: {streakStats.currentStreak}d · Best:{' '}
+                                {streakStats.bestStreak}d
                               </p>
                             </div>
                             <ul className="space-y-1.5 type-caption text-ink">

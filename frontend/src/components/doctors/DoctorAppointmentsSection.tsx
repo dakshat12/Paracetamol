@@ -90,7 +90,7 @@ function buildInitialDemoAppointments(): DoctorAppointmentRow[] {
       id: 'demo-appt-1',
       patient_user_id: 'demo-sunita',
       patientName: 'Sunita Deshmukh (Aaji)',
-      visit_type: 'in_person',
+      visit_type: 'clinic',
       slot_start: makeDemoIso(0, 11, 0),
       slot_end: makeDemoIso(0, 11, 30),
       status: 'pending',
