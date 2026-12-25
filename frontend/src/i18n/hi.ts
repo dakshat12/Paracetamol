@@ -1700,5 +1700,21 @@ export const HI_UI_STRINGS: Record<string, string> = {
   "Mobile quick controls": "मोबाइल त्वरित नियंत्रण",
   "Menu": "मेनू",
   "Close menu": "मेनू बंद करें",
-  "Menu options": "मेनू विकल्प"
+  "Menu options": "मेनू विकल्प",
+  "Show less": "कम दिखाएँ",
+  "Read more": "और पढ़ें",
+  "Complete your profile": "अपनी प्रोफ़ाइल पूरी करें",
+  "Add a short summary so patients know your experience and focus before booking.": "एक संक्षिप्त परिचय जोड़ें ताकि बुकिंग से पहले मरीज़ आपके अनुभव और विशेषज्ञता को जान सकें।",
+  "Do this later": "इसे बाद में करें",
+  "Use this example": "यह उदाहरण उपयोग करें",
+  "Doctor summary (40 to 300 characters)": "डॉक्टर परिचय (40 से 300 अक्षर)",
+  "Do not include phone numbers, website links, or claims like best or guaranteed cure.": "फ़ोन नंबर, वेबसाइट लिंक या “सर्वश्रेष्ठ” या “पक्का इलाज” जैसे दावे न लिखें।",
+  "How patients will see it": "मरीज़ों को यह कैसा दिखेगा",
+  "No summary added yet.": "अभी कोई परिचय नहीं जोड़ा गया है।",
+  "Write a short summary (40 to 300 characters) or tap Do this later.": "कृपया 40 से 300 अक्षरों का संक्षिप्त परिचय लिखें या “इसे बाद में करें” दबाएँ।",
+  "Summary must be at least 40 characters.": "परिचय कम से कम 40 अक्षरों का होना चाहिए।",
+  "Summary must be 300 characters or fewer.": "परिचय 300 अक्षरों या उससे कम होना चाहिए।",
+  "Remove phone numbers from your summary.": "अपने परिचय से फ़ोन नंबर हटाएँ।",
+  "Remove website links or URLs from your summary.": "अपने परिचय से वेबसाइट लिंक या URL हटाएँ।",
+  "Couldn't save. Please shorten your summary and try again.": "सहेजा नहीं जा सका। कृपया अपना परिचय छोटा करें और फिर से प्रयास करें।"
 };

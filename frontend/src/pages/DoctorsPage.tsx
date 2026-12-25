@@ -141,6 +141,7 @@ export function DoctorsPage() {
 
   // Doctor profile preview & booking panel state
   const [profileDoctor, setProfileDoctor] = useState<DirectoryDoctor | null>(null);
+  const [expandedBios, setExpandedBios] = useState<Record<string, boolean>>({});
   const [bookingDoctor, setBookingDoctor] = useState<DirectoryDoctor | null>(null);
   const [bookingVisitType, setBookingVisitType] = useState<VisitType>(
     followUpFromScan ? 'follow_up' : 'clinic',
@@ -202,25 +203,58 @@ export function DoctorsPage() {
         if (!bookableErr && Array.isArray(bookableRows)) {
           usedSignedInSearch = true;
           setUsingFallbackSearch(false);
-          setDoctors(
-            bookableRows
-              .filter((row: Record<string, unknown>) => !Boolean(row.is_demo))
-              .map((row: Record<string, unknown>) => ({
-                doctor_user_id: typeof row.doctor_user_id === 'string' ? row.doctor_user_id : null,
-                name: String(row.name || ''),
-                speciality: String(row.speciality || ''),
-                city: String(row.city || ''),
-                languages: Array.isArray(row.languages) ? (row.languages as string[]) : [],
-                consultation_mode:
-                  (row.consultation_mode as DirectoryDoctor['consultation_mode']) || 'both',
-                gender: (row.gender as DoctorGender) || 'not_specified',
-                distance_km: typeof row.distance_km === 'number' ? row.distance_km : null,
-                is_demo: false,
-                online_available: Boolean(row.online_available),
-                same_day_available: Boolean(row.same_day_available),
-                slot_length_minutes: Number(row.slot_length_minutes || 30),
-              })),
-          );
+          const mappedBookable: DirectoryDoctor[] = bookableRows
+            .filter((row: Record<string, unknown>) => !Boolean(row.is_demo))
+            .map((row: Record<string, unknown>) => ({
+              doctor_user_id: typeof row.doctor_user_id === 'string' ? row.doctor_user_id : null,
+              name: String(row.name || ''),
+              speciality: String(row.speciality || ''),
+              city: String(row.city || ''),
+              languages: Array.isArray(row.languages) ? (row.languages as string[]) : [],
+              consultation_mode:
+                (row.consultation_mode as DirectoryDoctor['consultation_mode']) || 'both',
+              gender: (row.gender as DoctorGender) || 'not_specified',
+              distance_km: typeof row.distance_km === 'number' ? row.distance_km : null,
+              is_demo: false,
+              online_available: Boolean(row.online_available),
+              same_day_available: Boolean(row.same_day_available),
+              slot_length_minutes: Number(row.slot_length_minutes || 30),
+              bio: typeof row.bio === 'string' ? row.bio.trim() : undefined,
+              accepting_new_bookings:
+                typeof row.accepting_new_bookings === 'boolean'
+                  ? row.accepting_new_bookings
+                  : undefined,
+            }));
+
+          const dirIds = mappedBookable
+            .map((d) => d.doctor_user_id)
+            .filter((id): id is string => Boolean(id));
+          if (dirIds.length > 0) {
+            const { data: bioRows } = await withTimeout(
+              supabase
+                .from('doctor_profiles')
+                .select('user_id, bio, accepting_new_bookings')
+                .in('user_id', dirIds),
+              10000,
+            );
+            const bioMap = new Map<string, { bio: string; accepting: boolean }>();
+            for (const b of bioRows ?? []) {
+              bioMap.set(String(b.user_id), {
+                bio: typeof b.bio === 'string' ? b.bio.trim() : '',
+                accepting: typeof b.accepting_new_bookings === 'boolean' ? b.accepting_new_bookings : true,
+              });
+            }
+            for (const doc of mappedBookable) {
+              if (doc.doctor_user_id && bioMap.has(doc.doctor_user_id)) {
+                const extra = bioMap.get(doc.doctor_user_id)!;
+                if (!doc.bio && extra.bio) doc.bio = extra.bio;
+                if (doc.accepting_new_bookings === undefined) {
+                  doc.accepting_new_bookings = extra.accepting;
+                }
+              }
+            }
+          }
+          setDoctors(mappedBookable);
         }
       }
 
@@ -261,6 +295,7 @@ export function DoctorsPage() {
                 online_available: mode === 'online' || mode === 'both',
                 same_day_available: false,
                 slot_length_minutes: 30,
+                bio: typeof row.bio === 'string' ? row.bio.trim() : undefined,
               };
             });
           setDoctors(
@@ -1282,12 +1317,16 @@ export function DoctorsPage() {
                   profileDoctor?.doctor_user_id === doc.doctor_user_id ? bookingBookedSlots : [],
               });
 
+              const cardKey = `${doc.doctor_user_id || doc.name}-${doc.city}-${idx}`;
+              const trimmedBio = doc.bio?.trim() ?? '';
+              const isBioExpanded = Boolean(expandedBios[cardKey]);
+
               return (
                 <li
-                  key={`${doc.doctor_user_id || doc.name}-${doc.city}-${idx}`}
+                  key={cardKey}
                   className="flex flex-wrap items-start justify-between gap-4 rounded-[28px] border border-border-subtle bg-card p-6"
                 >
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="type-heading text-ink">{doc.name}</h3>
                       <span className="rounded-full bg-safe-bg px-3 py-0.5 type-caption font-bold text-safe-fg">
@@ -1310,6 +1349,31 @@ export function DoctorsPage() {
                       Languages: {doc.languages.join(', ')} · Mode:{' '}
                       {MODE_LABELS[doc.consultation_mode] || doc.consultation_mode}
                     </p>
+                    {trimmedBio && (
+                      <div className="pt-1 space-y-1">
+                        <p
+                          className={[
+                            'max-w-[62ch] type-caption text-muted',
+                            isBioExpanded ? '' : 'line-clamp-3',
+                          ].join(' ')}
+                        >
+                          {trimmedBio}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBios((prev) => ({
+                              ...prev,
+                              [cardKey]: !prev[cardKey],
+                            }))
+                          }
+                          aria-expanded={isBioExpanded}
+                          className="inline-flex min-h-[44px] items-center rounded-[10px] px-1 type-caption font-bold text-accent-text underline underline-offset-4 hover:text-ink"
+                        >
+                          {isBioExpanded ? 'Show less' : 'Read more'}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">

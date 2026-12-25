@@ -1700,5 +1700,21 @@ export const MR_UI_STRINGS: Record<string, string> = {
   "Mobile quick controls": "मोबाइल त्वरित नियंत्रणे",
   "Menu": "मेनू",
   "Close menu": "मेनू बंद करा",
-  "Menu options": "मेनू पर्याय"
+  "Menu options": "मेनू पर्याय",
+  "Show less": "कमी दाखवा",
+  "Read more": "अधिक वाचा",
+  "Complete your profile": "तुमचे प्रोफाइल पूर्ण करा",
+  "Add a short summary so patients know your experience and focus before booking.": "एक संक्षिप्त परिचय जोडा जेणेकरून बुकिंगपूर्वी रुग्णांना तुमचा अनुभव आणि विशेष क्षेत्र समजेल.",
+  "Do this later": "हे नंतर करा",
+  "Use this example": "हे उदाहरण वापरा",
+  "Doctor summary (40 to 300 characters)": "डॉक्टर परिचय (40 ते 300 अक्षरे)",
+  "Do not include phone numbers, website links, or claims like best or guaranteed cure.": "फोन नंबर, वेबसाइट लिंक किंवा “सर्वोत्तम” किंवा “खात्रीशीर इलाज” असे दावे लिहू नका.",
+  "How patients will see it": "रुग्णांना हे कसे दिसेल",
+  "No summary added yet.": "अद्याप कोणताही परिचय जोडलेला नाही.",
+  "Write a short summary (40 to 300 characters) or tap Do this later.": "कृपया 40 ते 300 अक्षरांचा संक्षिप्त परिचय लिहा किंवा “हे नंतर करा” दाबा.",
+  "Summary must be at least 40 characters.": "परिचय किमान 40 अक्षरांचा असावा.",
+  "Summary must be 300 characters or fewer.": "परिचय 300 अक्षरे किंवा त्यापेक्षा कमी असावा.",
+  "Remove phone numbers from your summary.": "तुमच्या परिचयातून फोन नंबर काढा.",
+  "Remove website links or URLs from your summary.": "तुमच्या परिचयातून वेबसाइट लिंक किंवा URL काढा.",
+  "Couldn't save. Please shorten your summary and try again.": "जतन करता आले नाही. कृपया तुमचा परिचय छोटा करा आणि पुन्हा प्रयत्न करा."
 };

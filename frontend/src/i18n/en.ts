@@ -1848,5 +1848,21 @@ export const EN_UI_STRING_KEYS: readonly string[] = [
   "Mobile quick controls",
   "Menu",
   "Close menu",
-  "Menu options"
+  "Menu options",
+  "Show less",
+  "Read more",
+  "Complete your profile",
+  "Add a short summary so patients know your experience and focus before booking.",
+  "Do this later",
+  "Use this example",
+  "Doctor summary (40 to 300 characters)",
+  "Do not include phone numbers, website links, or claims like best or guaranteed cure.",
+  "How patients will see it",
+  "No summary added yet.",
+  "Write a short summary (40 to 300 characters) or tap Do this later.",
+  "Summary must be at least 40 characters.",
+  "Summary must be 300 characters or fewer.",
+  "Remove phone numbers from your summary.",
+  "Remove website links or URLs from your summary.",
+  "Couldn't save. Please shorten your summary and try again."
 ] as const;

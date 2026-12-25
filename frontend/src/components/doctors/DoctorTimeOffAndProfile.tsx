@@ -17,6 +17,7 @@ export interface DoctorTimeOffRow {
 }
 
 export interface EditableDoctorProfile {
+  full_name?: string;
   speciality: string;
   city: string;
   languages: string[];
@@ -25,6 +26,45 @@ export interface EditableDoctorProfile {
   accepting_new_bookings?: boolean;
   registration_number: string;
   clinic_address?: string;
+}
+
+const BIO_MIN = 40;
+const BIO_MAX = 300;
+const SAVE_SUMMARY_ERROR_MSG =
+  "Couldn't save. Please shorten your summary and try again.";
+
+const EXAMPLE_DOCTOR_SUMMARY =
+  'Dr. Meera Kulkarni is a general physician with 12 years of experience in diabetes, blood pressure and family care. She consults in English, Hindi and Marathi and focuses on clear explanations and long-term follow-up.';
+
+const PHONE_NUMBER_RE = /(?:\+?\d[\d\s\-().]{6,}\d)/;
+const URL_RE = /(?:https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|in|org|net|co|io|clinic|health)\b)/i;
+
+const MODE_PREVIEW_LABELS: Record<EditableDoctorProfile['consultation_mode'], string> = {
+  in_person: 'In-person',
+  online: 'Online',
+  both: 'In-person and online',
+};
+
+export function validateDoctorSummary(raw: string, requireNonEmpty = false): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return requireNonEmpty
+      ? `Write a short summary (${BIO_MIN} to ${BIO_MAX} characters) or tap Do this later.`
+      : null;
+  }
+  if (trimmed.length < BIO_MIN) {
+    return `Summary must be at least ${BIO_MIN} characters.`;
+  }
+  if (trimmed.length > BIO_MAX) {
+    return `Summary must be ${BIO_MAX} characters or fewer.`;
+  }
+  if (PHONE_NUMBER_RE.test(trimmed)) {
+    return 'Remove phone numbers from your summary.';
+  }
+  if (URL_RE.test(trimmed)) {
+    return 'Remove website links or URLs from your summary.';
+  }
+  return null;
 }
 
 interface DoctorTimeOffSectionProps {
@@ -307,6 +347,8 @@ export function DoctorTimeOffSection({
 interface DoctorProfileEditorProps {
   profile: EditableDoctorProfile;
   demoMode?: boolean;
+  isSetupPrompt?: boolean;
+  onSkipSetup?: () => void;
   onDemoSave?: (updates: Partial<EditableDoctorProfile>) => void;
   onSaved: () => Promise<void>;
 }
@@ -314,6 +356,8 @@ interface DoctorProfileEditorProps {
 export function DoctorProfileEditor({
   profile,
   demoMode = false,
+  isSetupPrompt = false,
+  onSkipSetup,
   onDemoSave,
   onSaved,
 }: DoctorProfileEditorProps) {
@@ -329,6 +373,7 @@ export function DoctorProfileEditor({
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bioSaveError, setBioSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setBio(profile.bio ?? '');
@@ -342,11 +387,13 @@ export function DoctorProfileEditor({
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
+    setBioSaveError(null);
     setStatusMsg(null);
 
     const trimmedBio = bio.trim();
-    if (trimmedBio.length > 300) {
-      setErrorMsg('Bio must be 300 characters or fewer.');
+    const summaryError = validateDoctorSummary(trimmedBio, isSetupPrompt);
+    if (summaryError) {
+      setBioSaveError(summaryError);
       return;
     }
     if (!speciality.trim()) {
@@ -397,31 +444,51 @@ export function DoctorProfileEditor({
 
       if (error) {
         if (isSessionExpiredError(error)) void handleSessionExpired();
-        setErrorMsg(toPlainServiceError(error, 'database'));
+        setBioSaveError(SAVE_SUMMARY_ERROR_MSG);
         return;
       }
 
       setStatusMsg('Profile updated.');
       await onSaved();
-    } catch (err) {
-      setErrorMsg(toPlainServiceError(err, 'database'));
+    } catch {
+      setBioSaveError(SAVE_SUMMARY_ERROR_MSG);
     } finally {
       setSaving(false);
     }
   };
 
+  const previewLangs = languagesText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const trimmedBioCount = bio.trim().length;
+
   return (
     <section
       aria-labelledby="doctor-profile-editor-heading"
-      className="rounded-[28px] border border-border-subtle bg-card p-6 sm:p-8 space-y-5"
+      className="rounded-[28px] border border-border-subtle bg-card p-5 sm:p-8 space-y-5"
     >
-      <div className="space-y-1.5">
-        <h2 id="doctor-profile-editor-heading" className="type-heading text-ink">
-          Profile and booking status
-        </h2>
-        <p className="max-w-[60ch] type-caption text-muted">
-          Your registration number and clinic address stay private and are never shown to patients.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5">
+          <h2 id="doctor-profile-editor-heading" className="type-heading text-ink">
+            {isSetupPrompt ? 'Complete your profile' : 'Profile and booking status'}
+          </h2>
+          <p className="max-w-[60ch] type-caption text-muted">
+            {isSetupPrompt
+              ? 'Add a short summary so patients know your experience and focus before booking.'
+              : 'Your registration number and clinic address stay private and are never shown to patients.'}
+          </p>
+        </div>
+
+        {isSetupPrompt && onSkipSetup && (
+          <button
+            type="button"
+            onClick={onSkipSetup}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
+          >
+            Do this later
+          </button>
+        )}
       </div>
 
       {errorMsg && (
@@ -442,7 +509,100 @@ export function DoctorProfileEditor({
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-4">
+      {/* Example summary card */}
+      <div className="rounded-[20px] border border-border-subtle bg-subtle p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex rounded-full bg-card px-3 py-0.5 text-[12px] font-bold text-accent-text">
+            Example
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setBio(EXAMPLE_DOCTOR_SUMMARY);
+              setErrorMsg(null);
+              setBioSaveError(null);
+            }}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-border-subtle bg-card px-4 type-caption font-bold text-primary hover:bg-canvas"
+          >
+            Use this example
+          </button>
+        </div>
+        <p className="type-caption text-ink">{EXAMPLE_DOCTOR_SUMMARY}</p>
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-5">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <label htmlFor="doc-edit-bio" className="block type-caption font-bold text-ink">
+              {`Doctor summary (${BIO_MIN} to ${BIO_MAX} characters)`}
+            </label>
+            <span
+              className={[
+                'type-caption font-bold',
+                trimmedBioCount > BIO_MAX || (trimmedBioCount > 0 && trimmedBioCount < BIO_MIN)
+                  ? 'text-danger-fg'
+                  : 'text-muted',
+              ].join(' ')}
+            >
+              {bio.length} / {BIO_MAX}
+            </span>
+          </div>
+          <textarea
+            id="doc-edit-bio"
+            rows={4}
+            maxLength={BIO_MAX}
+            aria-invalid={Boolean(bioSaveError)}
+            aria-describedby={bioSaveError ? 'doc-edit-bio-error' : undefined}
+            value={bio}
+            onChange={(e) => {
+              setBio(e.target.value);
+              if (bioSaveError) setBioSaveError(null);
+            }}
+            placeholder="Share a short plain-language summary of your practice."
+            className={[
+              'w-full rounded-[16px] border bg-canvas px-4 py-3 type-body text-ink',
+              bioSaveError ? 'border-danger-fg' : 'border-border-subtle',
+            ].join(' ')}
+          />
+          {bioSaveError && (
+            <p
+              id="doc-edit-bio-error"
+              role="alert"
+              className="type-caption font-bold text-danger-fg"
+            >
+              {bioSaveError}
+            </p>
+          )}
+          <p className="type-caption text-muted">
+            Do not include phone numbers, website links, or claims like best or guaranteed cure.
+          </p>
+        </div>
+
+        {/* Live patient preview matching DoctorsPage card look */}
+        <div className="space-y-2">
+          <p className="type-caption font-bold text-ink">How patients will see it</p>
+          <div className="rounded-[28px] border border-border-subtle bg-canvas p-5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="type-heading text-ink">{profile.full_name || 'Doctor profile'}</h3>
+              <span className="rounded-full bg-safe-bg px-3 py-0.5 type-caption font-bold text-safe-fg">
+                Approved
+              </span>
+            </div>
+            <p className="type-body text-ink">
+              {speciality.trim() || profile.speciality} · {city.trim() || profile.city}
+            </p>
+            <p className="type-caption text-muted">
+              Languages: {previewLangs.length > 0 ? previewLangs.join(', ') : '—'} · Mode:{' '}
+              {MODE_PREVIEW_LABELS[mode]}
+            </p>
+            {bio.trim() ? (
+              <p className="pt-1 type-caption text-muted line-clamp-3">{bio.trim()}</p>
+            ) : (
+              <p className="pt-1 type-caption text-muted">No summary added yet.</p>
+            )}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-border-subtle bg-subtle p-4">
           <div className="space-y-0.5">
             <p className="type-body font-bold text-ink">Accepting new bookings</p>
@@ -464,21 +624,6 @@ export function DoctorProfileEditor({
           >
             {acceptingNewBookings ? 'On' : 'Off'}
           </button>
-        </div>
-
-        <div>
-          <label htmlFor="doc-edit-bio" className="block type-caption font-bold text-ink">
-            Bio ({bio.length}/300)
-          </label>
-          <textarea
-            id="doc-edit-bio"
-            rows={3}
-            maxLength={300}
-            value={bio}
-            onChange={(e) => setBio(e.target.value)}
-            placeholder="Share a short plain-language summary of your practice."
-            className="mt-1 w-full rounded-[16px] border border-border-subtle bg-canvas px-4 py-3 type-body text-ink"
-          />
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -550,13 +695,24 @@ export function DoctorProfileEditor({
           {profile.clinic_address ? ` · ${profile.clinic_address}` : ''}
         </p>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover disabled:opacity-50"
-        >
-          {saving ? 'Saving...' : 'Save profile'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Save profile'}
+          </button>
+          {isSetupPrompt && onSkipSetup && (
+            <button
+              type="button"
+              onClick={onSkipSetup}
+              className="inline-flex min-h-[52px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-5 type-caption font-bold text-ink hover:bg-subtle"
+            >
+              Do this later
+            </button>
+          )}
+        </div>
       </form>
     </section>
   );

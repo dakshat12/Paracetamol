@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   CalendarCheck,
   CalendarClock,
@@ -110,7 +110,7 @@ const INITIAL_DEMO_DOCTOR_PROFILE: DoctorProfileRow = {
   languages: ['English', 'Marathi', 'Hindi'],
   consultation_mode: 'both',
   status: 'approved',
-  bio: 'Preventive cardiology and senior medication review. Focused on safe blood pressure and blood-thinner schedules.',
+  bio: 'Dr. Meera Kulkarni is a cardiologist with 12 years of experience in blood pressure, heart health, and senior medicine reviews. She consults in English, Marathi, and Hindi.',
   accepting_new_bookings: true,
 };
 
@@ -220,6 +220,24 @@ let demoDoctorProfileStore: DoctorProfileRow = INITIAL_DEMO_DOCTOR_PROFILE;
 let demoRequestsStore: IncomingRequest[] = buildInitialDemoRequests();
 let demoTimeOffStore: DoctorTimeOffRow[] = buildInitialDemoTimeOff();
 
+const PROFILE_PROMPT_SESSION_KEY = 'paracetamol.doctorProfilePromptDismissed';
+
+function isProfilePromptDismissed(userId: string): boolean {
+  try {
+    return sessionStorage.getItem(`${PROFILE_PROMPT_SESSION_KEY}.${userId}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markProfilePromptDismissed(userId: string): void {
+  try {
+    sessionStorage.setItem(`${PROFILE_PROMPT_SESSION_KEY}.${userId}`, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const DOCTOR_HOME_QUICK_LINKS = [
   { to: '/doctor/requests', label: 'Requests', description: 'Accept or decline visits', icon: CalendarCheck },
   { to: '/doctor/availability', label: 'Availability', description: 'Weekly hours & date overrides', icon: CalendarClock },
@@ -252,8 +270,11 @@ export function DoctorDashboardPage({
 }: {
   section?: DoctorDashboardSection;
 }) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const { profile, user, isDoctorDemo, handleSessionExpired } = useAuth();
   const { updatePageSpeechData } = usePageSpeechData();
+  const locationState = (location.state as { completeProfile?: boolean } | null) ?? null;
 
   const [docProfile, setDocProfile] = useState<DoctorProfileRow | null>(() =>
     isDoctorDemo ? demoDoctorProfileStore : null,
@@ -370,6 +391,16 @@ export function DoctorDashboardPage({
   useEffect(() => {
     void loadDoctorWorkspace();
   }, [loadDoctorWorkspace]);
+
+  // One-time prompt for real doctors with an empty summary: redirect to /doctor/profile once
+  useEffect(() => {
+    if (isDoctorDemo || loading || !docProfile || !user) return;
+    if (section === 'profile') return;
+    if ((docProfile.bio ?? '').trim().length > 0) return;
+    if (isProfilePromptDismissed(user.id)) return;
+    markProfilePromptDismissed(user.id);
+    navigate('/doctor/profile', { replace: true, state: { completeProfile: true } });
+  }, [isDoctorDemo, loading, docProfile, user, section, navigate]);
 
   useEffect(() => {
     updatePageSpeechData({
@@ -811,8 +842,22 @@ export function DoctorDashboardPage({
         <DoctorProfileEditor
           profile={docProfile}
           demoMode={isDoctorDemo}
+          isSetupPrompt={
+            !isDoctorDemo &&
+            (Boolean(locationState?.completeProfile) || !(docProfile.bio ?? '').trim())
+          }
+          onSkipSetup={() => {
+            if (user) markProfilePromptDismissed(user.id);
+            navigate('/doctor', { replace: true });
+          }}
           onDemoSave={handleDemoProfileSave}
-          onSaved={loadDoctorWorkspace}
+          onSaved={async () => {
+            if (user) markProfilePromptDismissed(user.id);
+            await loadDoctorWorkspace();
+            if (locationState?.completeProfile) {
+              navigate('/doctor', { replace: true });
+            }
+          }}
         />
       )}
 

@@ -54,6 +54,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // TODO: code-split routes so the main bundle is smaller
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // Cache ONLY static app shell files. NEVER cache API, Supabase, chat, or scan responses.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         cleanupOutdatedCaches: true,
