@@ -40,6 +40,13 @@ from app.prescription_scanner import (
     scan_prescription_file,
     scan_prescription_text,
 )
+from app.report_analyzer import (
+    REPORT_MAX_UPLOAD_BYTES,
+    AnalyzeMedicalReportResponse,
+    JwtAuthError,
+    analyze_medical_report_file,
+    verify_supabase_jwt,
+)
 from app.warning_signs import check_warning_signs
 
 load_backend_env()
@@ -189,6 +196,20 @@ scan_global_daily_limiter = GlobalDailyCapLimiter(
 
 medicine_info_global_daily_limiter = GlobalDailyCapLimiter(
     max_per_day=int(os.environ.get("MEDICINE_INFO_GLOBAL_DAILY_LIMIT", "500")),
+)
+
+report_ip_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=int(os.environ.get("REPORT_RATE_LIMIT_MAX", "10")),
+    window_seconds=int(os.environ.get("REPORT_RATE_LIMIT_WINDOW_SECONDS", "60")),
+)
+
+report_user_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=int(os.environ.get("REPORT_RATE_LIMIT_MAX", "10")),
+    window_seconds=int(os.environ.get("REPORT_RATE_LIMIT_WINDOW_SECONDS", "60")),
+)
+
+report_global_daily_limiter = GlobalDailyCapLimiter(
+    max_per_day=int(os.environ.get("REPORT_GLOBAL_DAILY_LIMIT", "200")),
 )
 
 DEFAULT_LOCALHOST_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
@@ -579,6 +600,65 @@ def scan_prescription_pasted_text(
             raw_text=payload.text,
             extractor=getattr(app.state, "scan_text_extractor", None),
             engine=engine,
+        )
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/analyze-medical-report", response_model=AnalyzeMedicalReportResponse)
+async def analyze_medical_report(
+    request: Request,
+    file: UploadFile = File(...),
+) -> AnalyzeMedicalReportResponse:
+    # 1. Require a valid Supabase JWT (signature + expiry)
+    jwt_verifier = getattr(app.state, "report_jwt_verifier", None) or verify_supabase_jwt
+    try:
+        user_id = jwt_verifier(request.headers.get("authorization"))
+    except JwtAuthError as exc:
+        try:
+            await file.close()
+        except Exception:
+            pass
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    # 2. Enforce per-user, per-IP, and global daily rate limits
+    allowed_user, retry_user = report_user_rate_limiter.check(user_id)
+    if not allowed_user:
+        await file.close()
+        raise HTTPException(
+            status_code=429,
+            detail="Too many report analyses right now. Please wait a minute and try again.",
+            headers={"Retry-After": str(retry_user)},
+        )
+
+    client_ip = get_client_ip(request)
+    allowed_ip, retry_ip = report_ip_rate_limiter.check(client_ip)
+    if not allowed_ip:
+        await file.close()
+        raise HTTPException(
+            status_code=429,
+            detail="Too many report analyses right now. Please wait a minute and try again.",
+            headers={"Retry-After": str(retry_ip)},
+        )
+
+    if not report_global_daily_limiter.check():
+        await file.close()
+        raise HTTPException(
+            status_code=429,
+            detail=GLOBAL_DAILY_CAP_MESSAGE,
+        )
+
+    # 3. Read at most REPORT_MAX_UPLOAD_BYTES + 1 byte in memory and close upload stream immediately
+    try:
+        file_bytes = await file.read(REPORT_MAX_UPLOAD_BYTES + 1)
+    finally:
+        await file.close()
+
+    try:
+        return analyze_medical_report_file(
+            file_bytes=file_bytes,
+            declared_content_type=file.content_type,
+            extractor=getattr(app.state, "report_extractor", None),
         )
     except UploadValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

@@ -21,7 +21,8 @@
     "test:history": "node --test scripts/test-history-and-speech.mjs",
     "test:auth-reset": "node --test scripts/test-password-reset.mjs",
     "test:team-preview": "node --test scripts/test-team-preview.mjs",
-    "test:phone": "node --test scripts/test-phone-layout.mjs"
+    "test:phone": "node --test scripts/test-phone-layout.mjs",
+    "test:phase5": "node --test scripts/test-phase5.mjs"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.2.5",

@@ -1,8 +1,16 @@
 import type { PatientProfile } from '../data/demoProfiles';
 import type { ComputedDoseState } from '../context/DoseLogContext';
+import type { ConfirmedConditionItem } from './confirmedHealthProfile';
 
 export const OFFLINE_SNAPSHOT_STORAGE_KEY = 'paracetamol.offlineSnapshot.v1';
 export const NOTIFICATION_PREF_STORAGE_KEY = 'paracetamol.doseNotificationsEnabled.v1';
+export const OFFLINE_SNAPSHOT_UPDATED_EVENT = 'paracetamol:offline-snapshot-updated';
+
+function notifyOfflineSnapshotUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(OFFLINE_SNAPSHOT_UPDATED_EVENT));
+  }
+}
 
 export interface OfflineScheduleItem {
   id: string;
@@ -29,6 +37,7 @@ export interface OfflineSnapshot {
     weightKg: string;
     allergies: string[];
     conditions: string[];
+    confirmedConditions?: ConfirmedConditionItem[];
     kidneyNotes: string;
     liverNotes: string;
     emergencyContactName: string;
@@ -62,6 +71,9 @@ export function buildOfflineSnapshot(params: {
       weightKg: profile.weightKg,
       allergies: [...profile.allergies],
       conditions: [...profile.conditions],
+      confirmedConditions: Array.isArray(profile.confirmedConditions)
+        ? profile.confirmedConditions.map((c) => ({ ...c }))
+        : [],
       kidneyNotes: profile.kidneyNotes,
       liverNotes: profile.liverNotes,
       emergencyContactName: profile.emergencyContactName,
@@ -90,6 +102,7 @@ export function saveOfflineSnapshot(
   if (!storage) return;
   try {
     storage.setItem(OFFLINE_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+    notifyOfflineSnapshotUpdated();
   } catch {
     // Ignore quota / private browsing errors
   }
@@ -169,6 +182,7 @@ export function clearOfflineSnapshot(
   try {
     storage.removeItem(OFFLINE_SNAPSHOT_STORAGE_KEY);
     storage.removeItem(NOTIFICATION_PREF_STORAGE_KEY);
+    notifyOfflineSnapshotUpdated();
   } catch {
     // Ignore storage errors
   }

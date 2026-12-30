@@ -18,6 +18,7 @@ const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'Scan a prescription', to: '/app/scan' },
       { label: 'Family', to: '/app/family' },
       { label: 'Reports', to: '/app/reports' },
+      { label: 'Medical reports vault', to: '/app/medical-reports' },
     ],
   },
   {

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDoseLogs } from '../context/DoseLogContext';
 import { supabase } from '../lib/supabase';
 import { clearOfflineSnapshot } from '../lib/remindersAndOffline';
+import { clearOfflineReportQueue } from '../lib/offlineReportQueue';
 import {
   isSessionExpiredError,
   toPlainServiceError,
@@ -128,6 +129,7 @@ export function PrivacyPage() {
       }
 
       clearOfflineSnapshot();
+      await clearOfflineReportQueue();
       clearLocalDoseLogs();
       setDeleteConfirmText('');
       try {

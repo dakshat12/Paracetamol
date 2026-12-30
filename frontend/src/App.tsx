@@ -32,6 +32,7 @@ import { AppointmentsPage } from './pages/AppointmentsPage';
 import { PrescriptionScanPage } from './pages/PrescriptionScanPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { MedicalReportsPage } from './pages/MedicalReportsPage';
 import { OfflineAndRemindersPage } from './pages/OfflineAndRemindersPage';
 import { TestingPage } from './pages/TestingPage';
 import { VitalsPage } from './pages/VitalsPage';
@@ -73,6 +74,7 @@ export function App() {
                       <Route path="appointments" element={<AppointmentsPage />} />
                       <Route path="privacy" element={<PrivacyPage />} />
                       <Route path="reports" element={<ReportsPage />} />
+                      <Route path="medical-reports" element={<MedicalReportsPage />} />
                       <Route path="offline" element={<OfflineAndRemindersPage />} />
                       <Route path="vitals" element={<VitalsPage />} />
                       <Route path="inventory" element={<InventoryPage />} />

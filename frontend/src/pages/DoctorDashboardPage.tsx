@@ -4,9 +4,12 @@ import {
   CalendarCheck,
   CalendarClock,
   Check,
+  ExternalLink,
   Eye,
+  FileImage,
   FileText,
   IdCard,
+  Loader2,
   MessageCircle,
   Pill,
   RefreshCw,
@@ -25,8 +28,21 @@ import {
 } from '../components/doctors/DoctorTimeOffAndProfile';
 import { HealthChatbotSection } from '../components/landing/HealthChatbotSection';
 import { useAuth } from '../context/AuthContext';
+import { useAppSettings } from '../context/AppSettingsContext';
 import { usePageSpeechData } from '../context/PageSpeechContext';
+import { getTranslation } from '../i18n';
 import { supabase } from '../lib/supabase';
+import {
+  canDoctorViewSharedReportsAndConditions,
+  fetchDoctorSharedRecords,
+  type DoctorSharedCondition,
+  type DoctorSharedReport,
+  type FetchDoctorSharedRecordsResult,
+} from '../lib/doctorSharedRecords';
+import {
+  createReportSignedUrl,
+  formatFileSize,
+} from '../lib/medicalReportsApi';
 import {
   getIstDateKey,
   getUpcomingAppointmentDates,
@@ -86,6 +102,7 @@ interface IncomingRequest {
 interface SharedPatientSnapshot {
   requestId: string;
   patientName: string;
+  shareProfile: boolean;
   shareDoseLogs: boolean;
   profile: {
     blood_group: string;
@@ -95,9 +112,25 @@ interface SharedPatientSnapshot {
     kidney_notes: string;
     liver_notes: string;
   } | null;
+  confirmedConditions: DoctorSharedCondition[];
+  sharedReports: DoctorSharedReport[];
+  recordsNotice?: string;
   medicines: { id: string; name: string; schedule_note: string; resolved_ingredient: string | null }[];
   doseLogs: { id: string; medicine_name: string; date_key: string; status: string; display_time: string }[];
   blockedMessage?: string;
+}
+
+function formatDoctorDate(dateKey: string | null): string {
+  if (!dateKey) return '';
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return dateKey;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 const INITIAL_DEMO_DOCTOR_PROFILE: DoctorProfileRow = {
@@ -144,11 +177,13 @@ function buildInitialDemoRequests(): IncomingRequest[] {
 
 function buildDemoSnapshot(req: IncomingRequest): SharedPatientSnapshot {
   const todayKey = toLocalDateKey(new Date());
+  const canViewSharedProfile = canDoctorViewSharedReportsAndConditions(req);
   return {
     requestId: req.id,
     patientName: req.patientName,
+    shareProfile: req.share_profile,
     shareDoseLogs: req.share_dose_logs,
-    profile: req.share_profile
+    profile: canViewSharedProfile
       ? {
           blood_group: 'O+',
           weight_kg: '58 kg',
@@ -158,6 +193,58 @@ function buildDemoSnapshot(req: IncomingRequest): SharedPatientSnapshot {
           liver_notes: 'Normal',
         }
       : null,
+    confirmedConditions: canViewSharedProfile
+      ? [
+          {
+            id: 'demo-cond-1',
+            name: 'Hypertension',
+            status: 'confirmed',
+            isCritical: true,
+            source: 'report',
+            reportId: 'demo-rep-1',
+            reportTitle: 'Cardiology Follow-up & ECG Summary',
+            reportDate: '2026-11-18',
+            confirmedAt: '2026-11-19T09:00:00Z',
+          },
+          {
+            id: 'demo-cond-2',
+            name: 'Vitamin D Deficiency',
+            status: 'resolved',
+            isCritical: false,
+            source: 'report',
+            reportId: 'demo-rep-2',
+            reportTitle: 'Annual Blood Panel',
+            reportDate: '2026-08-12',
+            confirmedAt: '2026-08-14T10:30:00Z',
+          },
+        ]
+      : [],
+    sharedReports: canViewSharedProfile
+      ? [
+          {
+            id: 'demo-rep-1',
+            title: 'Cardiology Follow-up & ECG Summary',
+            reportType: 'discharge_summary',
+            reportDate: '2026-11-18',
+            filePath: '',
+            fileMime: 'application/pdf',
+            fileSize: 428000,
+            summary: 'Blood pressure stable on current therapy; routine follow-up advised.',
+            isDemo: true,
+          },
+          {
+            id: 'demo-rep-2',
+            title: 'Annual Blood Panel',
+            reportType: 'blood_test',
+            reportDate: '2026-08-12',
+            filePath: '',
+            fileMime: 'application/pdf',
+            fileSize: 215000,
+            summary: 'Routine CBC and metabolic panel reviewed.',
+            isDemo: true,
+          },
+        ]
+      : [],
     medicines: req.share_medicines
       ? [
           {
@@ -273,6 +360,10 @@ export function DoctorDashboardPage({
   const navigate = useNavigate();
   const location = useLocation();
   const { profile, user, isDoctorDemo, handleSessionExpired } = useAuth();
+  const { language } = useAppSettings();
+  const t = getTranslation(language);
+  const tr = t.medicalReports;
+  const tdv = tr.doctorView;
   const { updatePageSpeechData } = usePageSpeechData();
   const locationState = (location.state as { completeProfile?: boolean } | null) ?? null;
 
@@ -292,6 +383,8 @@ export function DoctorDashboardPage({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeSnapshot, setActiveSnapshot] = useState<SharedPatientSnapshot | null>(null);
+  const [openingReportId, setOpeningReportId] = useState<string | null>(null);
+  const [reportOpenError, setReportOpenError] = useState<string | null>(null);
 
   const effectiveDoctorUserId = isDoctorDemo
     ? demoDoctorProfileStore.user_id
@@ -470,6 +563,7 @@ export function DoctorDashboardPage({
 
   const handleViewSharedData = async (req: IncomingRequest) => {
     setErrorMsg(null);
+    setReportOpenError(null);
 
     const isExpired = new Date(req.expires_at).getTime() <= Date.now();
     if (req.status === 'pending') {
@@ -480,8 +574,11 @@ export function DoctorDashboardPage({
       setActiveSnapshot({
         requestId: req.id,
         patientName: req.patientName,
+        shareProfile: false,
         shareDoseLogs: false,
         profile: null,
+        confirmedConditions: [],
+        sharedReports: [],
         medicines: [],
         doseLogs: [],
         blockedMessage: 'Access has expired or been withdrawn by the patient.',
@@ -503,7 +600,9 @@ export function DoctorDashboardPage({
         patient_user_id: req.patient_user_id,
       });
 
-      const [profRes, medRes, logRes] = await withTimeout(
+      const canLoadSharedRecords = canDoctorViewSharedReportsAndConditions(req);
+
+      const [profRes, medRes, logRes, sharedRecordsRes] = await withTimeout(
         Promise.all([
           req.share_profile
             ? supabase
@@ -527,28 +626,66 @@ export function DoctorDashboardPage({
                 .order('date_key', { ascending: false })
                 .limit(120)
             : Promise.resolve({ data: [], error: null }),
+          canLoadSharedRecords
+            ? fetchDoctorSharedRecords(req.patient_user_id, req)
+            : Promise.resolve<FetchDoctorSharedRecordsResult>({
+                allowed: false,
+                conditions: [],
+                reports: [],
+              }),
         ]),
         12000,
       );
 
       const anyErr = profRes.error || medRes.error || logRes.error;
-      if (anyErr && isSessionExpiredError(anyErr)) {
+      if (
+        (anyErr && isSessionExpiredError(anyErr)) ||
+        sharedRecordsRes.sessionExpired
+      ) {
         void handleSessionExpired();
-        setErrorMsg(toPlainServiceError(anyErr, 'database'));
+        setErrorMsg(toPlainServiceError(anyErr || sharedRecordsRes.error, 'database'));
         return;
       }
 
       setActiveSnapshot({
         requestId: req.id,
         patientName: req.patientName,
+        shareProfile: req.share_profile,
         shareDoseLogs: req.share_dose_logs,
         profile: (profRes.data as SharedPatientSnapshot['profile']) ?? null,
+        confirmedConditions: sharedRecordsRes.conditions,
+        sharedReports: sharedRecordsRes.reports,
+        recordsNotice: sharedRecordsRes.error ? tdv.recordsUnavailable : undefined,
         medicines: (medRes.data ?? []) as SharedPatientSnapshot['medicines'],
         doseLogs: (logRes.data ?? []) as SharedPatientSnapshot['doseLogs'],
       });
     } catch (err) {
       setErrorMsg(toPlainServiceError(err, 'database'));
     }
+  };
+
+  const handleOpenSharedReport = async (report: DoctorSharedReport) => {
+    setReportOpenError(null);
+    if (report.isDemo || !report.filePath) {
+      setReportOpenError(tdv.demoReportNotice);
+      return;
+    }
+
+    setOpeningReportId(report.id);
+    const res = await createReportSignedUrl(report.filePath);
+    setOpeningReportId(null);
+
+    if (res.sessionExpired) {
+      void handleSessionExpired();
+      return;
+    }
+
+    if (!res.ok || !res.data) {
+      setReportOpenError(res.error || tdv.openReportFailed);
+      return;
+    }
+
+    window.open(res.data, '_blank', 'noopener,noreferrer');
   };
 
   const handleTimeOffChange = useCallback(
@@ -1115,6 +1252,165 @@ export function DoctorDashboardPage({
                       })()
                     ) : (
                       <p className="type-caption text-muted">No recent dose logs shared.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!activeSnapshot.blockedMessage && (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {/* Confirmed & resolved health conditions (read-only) */}
+                  <div className="rounded-[20px] border border-border-subtle bg-card p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="type-caption font-bold text-primary">
+                        {tdv.conditionsHeading}
+                      </h3>
+                      <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-muted">
+                        {tdv.readOnlyBadge}
+                      </span>
+                    </div>
+
+                    {!activeSnapshot.shareProfile ? (
+                      <p className="type-caption text-muted">{tdv.profileNotShared}</p>
+                    ) : activeSnapshot.recordsNotice ? (
+                      <p className="rounded-[14px] bg-unknown-bg px-3.5 py-2.5 type-caption font-bold text-unknown-fg">
+                        {activeSnapshot.recordsNotice}
+                      </p>
+                    ) : activeSnapshot.confirmedConditions.length === 0 ? (
+                      <p className="type-caption text-muted">{tdv.noConditions}</p>
+                    ) : (
+                      <ul className="space-y-2.5">
+                        {activeSnapshot.confirmedConditions.map((cond) => (
+                          <li
+                            key={cond.id}
+                            className={[
+                              'rounded-[14px] border p-3.5 space-y-1',
+                              cond.isCritical && cond.status === 'confirmed'
+                                ? 'border-danger-fg/35 bg-danger-bg/60'
+                                : 'border-border-subtle bg-canvas',
+                            ].join(' ')}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="type-body font-bold text-ink">{cond.name}</span>
+                              <span
+                                className={[
+                                  'rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                                  cond.status === 'confirmed'
+                                    ? 'border-safe-fg/30 bg-safe-bg text-safe-fg'
+                                    : 'border-border-subtle bg-subtle text-muted',
+                                ].join(' ')}
+                              >
+                                {cond.status === 'confirmed'
+                                  ? tr.timeline.confirmedBadge
+                                  : tr.timeline.resolvedBadge}
+                              </span>
+                              {cond.isCritical && (
+                                <span className="rounded-full border border-danger-fg/30 bg-danger-bg px-2 py-0.5 text-[11px] font-bold text-danger-fg">
+                                  {tr.analysis.criticalBadge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="type-caption text-muted">
+                              {cond.reportTitle
+                                ? tdv.sourceReportWithDate(
+                                    cond.reportTitle,
+                                    formatDoctorDate(cond.reportDate),
+                                  )
+                                : tdv.sourceManualWithDate(formatDoctorDate(cond.reportDate))}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* Shared medical reports (read-only, signed URL on click) */}
+                  <div className="rounded-[20px] border border-border-subtle bg-card p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="type-caption font-bold text-primary">
+                        {tdv.reportsHeading}
+                      </h3>
+                      <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-muted">
+                        {tdv.readOnlyBadge}
+                      </span>
+                    </div>
+
+                    {reportOpenError && (
+                      <p
+                        role="alert"
+                        className="rounded-[14px] border border-caution-fg/30 bg-caution-bg px-3.5 py-2.5 type-caption font-bold text-caution-fg"
+                      >
+                        {reportOpenError}
+                      </p>
+                    )}
+
+                    {!activeSnapshot.shareProfile ? (
+                      <p className="type-caption text-muted">{tdv.profileNotShared}</p>
+                    ) : activeSnapshot.recordsNotice ? (
+                      <p className="rounded-[14px] bg-unknown-bg px-3.5 py-2.5 type-caption font-bold text-unknown-fg">
+                        {activeSnapshot.recordsNotice}
+                      </p>
+                    ) : activeSnapshot.sharedReports.length === 0 ? (
+                      <p className="type-caption text-muted">{tdv.noReports}</p>
+                    ) : (
+                      <ul className="space-y-2.5">
+                        {activeSnapshot.sharedReports.map((rep) => {
+                          const isPdf = rep.fileMime === 'application/pdf';
+                          const isOpening = openingReportId === rep.id;
+                          return (
+                            <li
+                              key={rep.id}
+                              className="rounded-[14px] border border-border-subtle bg-canvas p-3.5 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-accent-text">
+                                      {isPdf ? (
+                                        <FileText className="h-3 w-3" aria-hidden="true" />
+                                      ) : (
+                                        <FileImage className="h-3 w-3" aria-hidden="true" />
+                                      )}
+                                      <span>{tr.types[rep.reportType]}</span>
+                                    </span>
+                                    <span className="type-caption text-muted">
+                                      {formatDoctorDate(rep.reportDate)} ·{' '}
+                                      {formatFileSize(rep.fileSize)}
+                                    </span>
+                                  </div>
+                                  <p className="type-body font-bold text-ink break-words">
+                                    {rep.title}
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={isOpening}
+                                  onClick={() => void handleOpenSharedReport(rep)}
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3.5 type-caption font-bold text-ink hover:bg-subtle disabled:opacity-55"
+                                >
+                                  {isOpening ? (
+                                    <Loader2
+                                      className="h-4 w-4 animate-spin text-primary"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <ExternalLink
+                                      className="h-4 w-4 text-primary"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>{isOpening ? tr.openingFile : tdv.openReportButton}</span>
+                                </button>
+                              </div>
+
+                              {rep.summary && (
+                                <p className="type-caption text-muted">{rep.summary}</p>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
                   </div>
                 </div>

@@ -15,6 +15,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { useDemoFamily } from '../context/DemoFamilyContext';
+import { useAppSettings } from '../context/AppSettingsContext';
+import { getTranslation } from '../i18n';
+import {
+  matchPrescriptionConditionWarnings,
+  type PrescriptionSoftWarning,
+} from '../data/prescriptionConditionWarnings';
 import { PersonChooser } from '../components/layout/PersonChooser';
 import { PageHeaderBand } from '../components/layout/PageHeaderBand';
 import {
@@ -264,6 +270,11 @@ function isAllowedUploadFile(file: File): boolean {
 
 export function PrescriptionScanPage() {
   const { activeProfile, addMedicineToActiveProfile } = useDemoFamily();
+  const { language } = useAppSettings();
+  const t = getTranslation(language);
+  const tpw = t.medicalReports.prescriptionWarnings;
+  const softWarningLang: 'en' | 'hi' | 'mr' =
+    language === 'hi' || language === 'mr' ? language : 'en';
 
   const [inputMode, setInputMode] = useState<InputMode>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -284,6 +295,7 @@ export function PrescriptionScanPage() {
     instructions: string;
   } | null>(null);
   const [safetyResult, setSafetyResult] = useState<SafetyCheckResponse | null>(null);
+  const [savedSoftWarnings, setSavedSoftWarnings] = useState<PrescriptionSoftWarning[]>([]);
 
   useEffect(() => {
     return () => {
@@ -296,6 +308,7 @@ export function PrescriptionScanPage() {
     setDocMeta(null);
     setCheckedAgainstPaper(false);
     setSafetyResult(null);
+    setSavedSoftWarnings([]);
     setSavedNames([]);
     setSavedFollowUp(null);
   };
@@ -522,6 +535,27 @@ export function PrescriptionScanPage() {
     setScanError(null);
   };
 
+  const confirmedConditionsForSoftCheck = useMemo(() => {
+    const detailed = activeProfile.confirmedConditions ?? [];
+    if (detailed.length > 0) {
+      return detailed.map((c) => ({ name: c.name, isCritical: c.isCritical }));
+    }
+    return activeProfile.conditions.map((name) => ({ name, isCritical: false }));
+  }, [activeProfile.confirmedConditions, activeProfile.conditions]);
+
+  const reviewSoftWarnings = useMemo(
+    () =>
+      matchPrescriptionConditionWarnings(
+        reviewItems.map((item) => ({
+          label: item.fields.medicine_name.value,
+          checkName: item.checkName,
+          matchedIngredient: item.matchedIngredient,
+        })),
+        confirmedConditionsForSoftCheck,
+      ),
+    [reviewItems, confirmedConditionsForSoftCheck],
+  );
+
   const schedulePreview = useMemo(
     () =>
       buildSchedulePreview(
@@ -611,6 +645,15 @@ export function PrescriptionScanPage() {
       resolvedMap.set(resolved.input_name.trim().toLowerCase(), resolved.ingredient);
     }
 
+    const postSaveSoftWarnings = matchPrescriptionConditionWarnings(
+      confirmedEntries.map((entry) => ({
+        label: entry.name,
+        checkName: entry.name,
+        matchedIngredient: resolvedMap.get(entry.name.toLowerCase()) ?? null,
+      })),
+      confirmedConditionsForSoftCheck,
+    );
+
     // Save confirmed medicines ONLY after explicit review + paper-prescription tick box
     for (const entry of confirmedEntries) {
       addMedicineToActiveProfile({
@@ -633,6 +676,7 @@ export function PrescriptionScanPage() {
 
     setSavedNames(confirmedEntries.map((e) => e.name));
     setSafetyResult(checkResponse);
+    setSavedSoftWarnings(postSaveSoftWarnings);
     setReviewItems([]);
     setDocMeta(null);
     setCheckedAgainstPaper(false);
@@ -1054,6 +1098,61 @@ export function PrescriptionScanPage() {
                   </div>
                 )}
               </div>
+
+              {/* Non-blocking soft warnings against confirmed health conditions */}
+              {reviewSoftWarnings.length > 0 && (
+                <div
+                  role="note"
+                  aria-labelledby="rx-soft-warnings-heading"
+                  className="rounded-[22px] border border-caution-fg/45 bg-caution-bg p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle
+                        className="h-5 w-5 shrink-0 text-caution-fg"
+                        aria-hidden="true"
+                      />
+                      <h3
+                        id="rx-soft-warnings-heading"
+                        className="type-body font-bold text-caution-fg"
+                      >
+                        {tpw.heading}
+                      </h3>
+                    </div>
+                    <span className="rounded-full border border-caution-fg/35 bg-card px-3 py-0.5 text-[12px] font-bold text-caution-fg">
+                      {tpw.nonBlockingBadge}
+                    </span>
+                  </div>
+                  <p className="max-w-[64ch] type-caption text-ink">{tpw.subtitle}</p>
+                  <ul className="space-y-2.5">
+                    {reviewSoftWarnings.map((warn) => (
+                      <li
+                        key={warn.id}
+                        className="rounded-[16px] border border-caution-fg/30 bg-card p-3.5 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="type-caption font-bold text-ink">
+                            {warn.medicineLabel}
+                          </span>
+                          <span className="type-caption text-muted">·</span>
+                          <span className="type-caption font-bold text-caution-fg">
+                            {tpw.conditionMatchLabel(warn.conditionName)}
+                          </span>
+                          {warn.conditionIsCritical && (
+                            <span className="rounded-full border border-danger-fg/30 bg-danger-bg px-2 py-0.5 text-[11px] font-bold text-danger-fg">
+                              {t.medicalReports.analysis.criticalBadge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="type-caption text-ink">
+                          {warn.cautionText[softWarningLang]}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="type-caption font-bold text-caution-fg">{tpw.footerNote}</p>
+                </div>
+              )}
 
               {/* Medicine review cards */}
               <div className="space-y-5">
@@ -1492,6 +1591,49 @@ export function PrescriptionScanPage() {
                     <Calendar className="h-4 w-4" aria-hidden="true" />
                     <span>Book a follow-up</span>
                   </Link>
+                </div>
+              )}
+
+              {savedSoftWarnings.length > 0 && (
+                <div
+                  role="note"
+                  aria-labelledby="rx-post-soft-warnings-heading"
+                  className="rounded-[24px] border border-caution-fg/45 bg-caution-bg p-5 sm:p-6 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle
+                        className="h-5 w-5 shrink-0 text-caution-fg"
+                        aria-hidden="true"
+                      />
+                      <h3
+                        id="rx-post-soft-warnings-heading"
+                        className="type-heading text-caution-fg"
+                      >
+                        {tpw.heading}
+                      </h3>
+                    </div>
+                    <span className="rounded-full border border-caution-fg/35 bg-card px-3 py-0.5 text-[12px] font-bold text-caution-fg">
+                      {tpw.nonBlockingBadge}
+                    </span>
+                  </div>
+                  <p className="max-w-[64ch] type-caption text-ink">{tpw.subtitle}</p>
+                  <ul className="space-y-2.5">
+                    {savedSoftWarnings.map((warn) => (
+                      <li
+                        key={warn.id}
+                        className="rounded-[16px] border border-caution-fg/30 bg-card p-4 space-y-1"
+                      >
+                        <p className="type-caption font-bold text-ink">
+                          {warn.medicineLabel} · {tpw.conditionMatchLabel(warn.conditionName)}
+                        </p>
+                        <p className="type-body text-ink">
+                          {warn.cautionText[softWarningLang]}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="type-caption font-bold text-caution-fg">{tpw.footerNote}</p>
                 </div>
               )}
 

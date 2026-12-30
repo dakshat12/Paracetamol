@@ -2,11 +2,15 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useDemoFamily } from '../context/DemoFamilyContext';
+import { useAppSettings } from '../context/AppSettingsContext';
 import { PersonChooser } from '../components/layout/PersonChooser';
 import { PageHeaderBand } from '../components/layout/PageHeaderBand';
+import { getTranslation } from '../i18n';
 
 export function HealthProfilePage() {
   const { activeProfile, updateActiveProfile } = useDemoFamily();
+  const { language } = useAppSettings();
+  const t = getTranslation(language);
   const [isEditing, setIsEditing] = useState(false);
 
   const [bloodGroup, setBloodGroup] = useState(activeProfile.bloodGroup);
@@ -78,6 +82,10 @@ export function HealthProfilePage() {
               {activeProfile.isChildManaged ? (
                 <span className="inline-flex min-h-[44px] items-center rounded-full bg-caution-bg px-4 type-caption font-bold text-caution-fg">
                   Parent only
+                </span>
+              ) : activeProfile.isReadOnlyShared ? (
+                <span className="inline-flex min-h-[44px] items-center rounded-full bg-subtle px-4 type-caption font-bold text-accent-text">
+                  {t.emergency.readOnlySharedNotice}
                 </span>
               ) : (
                 !isEditing && (

@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileText,
   FlaskConical,
+  FolderHeart,
   Home,
   IdCard,
   LayoutGrid,
@@ -170,6 +171,13 @@ export const NAV_GROUPS: NavGroup[] = [
         homeTitle: 'Reports and PDF',
         description: 'Doctor summary PDF, weekly report, and exports.',
         icon: FileText,
+      },
+      {
+        to: '/app/medical-reports',
+        label: 'Medical reports vault',
+        homeTitle: 'Medical reports vault',
+        description: 'Upload and store private lab reports and scans.',
+        icon: FolderHeart,
       },
       {
         to: '/app/insurance',

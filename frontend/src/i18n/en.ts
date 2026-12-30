@@ -156,6 +156,189 @@ export interface AppTranslation {
     liverLabel: string;
     contactHeading: string;
     footerNote: string;
+    noConditions: string;
+    noMedicines: string;
+    noNotesRecorded: string;
+    noEmergencyContact: string;
+    criticalConditionBadge: string;
+    sourceReportLabel: (title: string, date: string) => string;
+    offlineCachedBanner: (timestamp: string) => string;
+    offlineLastUpdated: (timestamp: string) => string;
+    readOnlySharedNotice: string;
+  };
+  medicalReports: {
+    pageTitle: string;
+    pageSubtitle: string;
+    signInRequiredTitle: string;
+    signInRequiredBody: string;
+    signInButton: string;
+    uploadHeading: string;
+    consentNote: string;
+    titleLabel: string;
+    titlePlaceholder: string;
+    reportTypeLabel: string;
+    reportDateLabel: string;
+    personLabel: string;
+    selfOption: string;
+    fileLabel: string;
+    fileChooseButton: string;
+    fileChangeButton: string;
+    fileHint: string;
+    uploadButton: string;
+    uploadingButton: string;
+    uploadSuccess: string;
+    validationTitleRequired: string;
+    validationDateRequired: string;
+    validationFileRequired: string;
+    validationFileEmpty: string;
+    validationFileTooLarge: string;
+    validationFileInvalidType: string;
+    filtersHeading: string;
+    filterTypeLabel: string;
+    filterPersonLabel: string;
+    filterFromDateLabel: string;
+    filterToDateLabel: string;
+    filterAllTypes: string;
+    filterAllPeople: string;
+    clearFiltersButton: string;
+    listHeading: string;
+    refreshButton: string;
+    loadingMessage: string;
+    emptyTitle: string;
+    emptyBody: string;
+    emptyFilteredTitle: string;
+    emptyFilteredBody: string;
+    viewButton: string;
+    downloadButton: string;
+    openingFile: string;
+    deleteButton: string;
+    summaryLabel: string;
+    pendingAnalysisNote: string;
+    failedAnalysisNote: string;
+    types: {
+      blood_test: string;
+      imaging: string;
+      discharge_summary: string;
+      prescription: string;
+      other: string;
+    };
+    statuses: {
+      pending: string;
+      processing: string;
+      done: string;
+      failed: string;
+    };
+    deleteDialog: {
+      title: string;
+      description: string;
+      keepConditionsOption: string;
+      keepConditionsHint: string;
+      deleteConditionsOption: string;
+      deleteConditionsHint: string;
+      confirmButton: string;
+      deletingButton: string;
+      cancelButton: string;
+      deletedSuccess: string;
+    };
+    analysis: {
+      aiPrivacyNote: string;
+      aiConsentLabel: string;
+      aiConsentRequired: string;
+      analyzeButton: string;
+      retryButton: string;
+      analyzingLabel: string;
+      stuckNotice: string;
+      reviewButton: string;
+      hideReviewButton: string;
+      disclaimer: string;
+      loadingDetails: string;
+      findingsHeading: string;
+      noFindings: string;
+      colTest: string;
+      colValue: string;
+      colRange: string;
+      colFlag: string;
+      flags: {
+        normal: string;
+        low: string;
+        high: string;
+        critical: string;
+        unknown: string;
+      };
+      suggestedHeading: string;
+      suggestedHint: string;
+      noSuggested: string;
+      evidenceLabel: string;
+      editNameLabel: string;
+      markCriticalLabel: string;
+      confirmButton: string;
+      dismissButton: string;
+      confirmedHeading: string;
+      criticalBadge: string;
+      manualBadge: string;
+      addManualHeading: string;
+      addManualPlaceholder: string;
+      addManualButton: string;
+      duplicateConditionError: string;
+      conditionNameRequired: string;
+      confirmedSuccess: string;
+      dismissedSuccess: string;
+      addedSuccess: string;
+      savedSuccess: string;
+    };
+    timeline: {
+      heading: string;
+      subtitle: string;
+      openVaultButton: string;
+      loading: string;
+      emptyTitle: string;
+      emptyBody: string;
+      reportBadge: string;
+      conditionBadge: string;
+      resolvedBadge: string;
+      confirmedBadge: string;
+      abnormalFindingsLabel: string;
+      readOnlySharedNotice: string;
+    };
+    doctorView: {
+      conditionsHeading: string;
+      reportsHeading: string;
+      readOnlyBadge: string;
+      profileNotShared: string;
+      recordsUnavailable: string;
+      noConditions: string;
+      noReports: string;
+      openReportButton: string;
+      openReportFailed: string;
+      demoReportNotice: string;
+      sourceReportWithDate: (title: string, date: string) => string;
+      sourceManualWithDate: (date: string) => string;
+    };
+    prescriptionWarnings: {
+      heading: string;
+      nonBlockingBadge: string;
+      subtitle: string;
+      conditionMatchLabel: (condition: string) => string;
+      footerNote: string;
+    };
+    offlineQueue: {
+      heading: string;
+      subtitle: string;
+      offlineFormNotice: string;
+      queueButton: string;
+      queuedSuccess: string;
+      queueStorageError: string;
+      uploadNowButton: string;
+      statusQueued: string;
+      statusUploading: string;
+      statusFailed: string;
+      willAnalyzeNote: string;
+      noAnalysisNote: string;
+      retryItemButton: string;
+      cancelItemButton: string;
+      cancelledNotice: string;
+      syncedNotice: (count: number) => string;
+    };
   };
 }
 
@@ -347,6 +530,216 @@ export const EN_STRINGS: AppTranslation = {
     contactHeading: 'Emergency contact',
     footerNote:
       'In a real account, you decide which fields appear on your Emergency health card.',
+    noConditions: 'No confirmed health conditions recorded',
+    noMedicines: 'No current medicines recorded',
+    noNotesRecorded: 'Not recorded',
+    noEmergencyContact: 'No emergency contact recorded yet',
+    criticalConditionBadge: 'Critical',
+    sourceReportLabel: (title, date) =>
+      date ? `From ${title} · ${date}` : `From ${title}`,
+    offlineCachedBanner: (timestamp) =>
+      `Offline view — showing saved emergency card from ${timestamp}.`,
+    offlineLastUpdated: (timestamp) => `Offline copy last updated: ${timestamp}`,
+    readOnlySharedNotice: 'Shared family profile (read-only).',
+  },
+  medicalReports: {
+    pageTitle: 'Medical reports vault',
+    pageSubtitle:
+      'Store past and present lab reports, scans, and discharge summaries privately in one place.',
+    signInRequiredTitle: 'Sign in to store private medical reports',
+    signInRequiredBody:
+      'Your medical reports are kept private in your account and never exposed through public links. Sign in to upload and manage reports.',
+    signInButton: 'Sign in',
+    uploadHeading: 'Upload a medical report',
+    consentNote:
+      'Privacy notice: Uploaded files are stored privately in your account (never via public links) and are used to help build your health profile. You stay in control and can delete any report at any time.',
+    titleLabel: 'Report title',
+    titlePlaceholder: 'e.g. Complete Blood Count, Chest X-Ray, Discharge Summary',
+    reportTypeLabel: 'Report type',
+    reportDateLabel: 'Report date',
+    personLabel: 'Who is this report for?',
+    selfOption: 'Self (My profile)',
+    fileLabel: 'Report file (PDF, JPG, or PNG)',
+    fileChooseButton: 'Choose PDF, JPG, or PNG',
+    fileChangeButton: 'Choose another file',
+    fileHint: 'Maximum size 10 MB. Real file format is checked before upload.',
+    uploadButton: 'Upload report',
+    uploadingButton: 'Uploading...',
+    uploadSuccess: 'Report uploaded and saved privately.',
+    validationTitleRequired: 'Please enter a title for this report.',
+    validationDateRequired: 'Please select the report date.',
+    validationFileRequired: 'Please choose a PDF, JPG, or PNG file to upload.',
+    validationFileEmpty: 'The selected file is empty. Please choose a valid file.',
+    validationFileTooLarge: 'File is larger than 10 MB. Please choose a smaller PDF, JPG, or PNG.',
+    validationFileInvalidType:
+      'Unsupported file format. Only real PDF, JPG, and PNG files are allowed.',
+    filtersHeading: 'Filter reports',
+    filterTypeLabel: 'Type',
+    filterPersonLabel: 'Person',
+    filterFromDateLabel: 'From date',
+    filterToDateLabel: 'To date',
+    filterAllTypes: 'All types',
+    filterAllPeople: 'All people',
+    clearFiltersButton: 'Clear filters',
+    listHeading: 'Saved reports',
+    refreshButton: 'Refresh',
+    loadingMessage: 'Loading your saved reports...',
+    emptyTitle: 'No medical reports uploaded yet',
+    emptyBody:
+      'Upload a past or recent blood test, scan, discharge summary, or prescription above to start building your private vault.',
+    emptyFilteredTitle: 'No reports match these filters',
+    emptyFilteredBody: 'Try clearing or widening your type, person, or date filters.',
+    viewButton: 'View',
+    downloadButton: 'Download',
+    openingFile: 'Opening...',
+    deleteButton: 'Delete',
+    summaryLabel: 'Summary',
+    pendingAnalysisNote: 'Saved privately. Analysis is queued.',
+    failedAnalysisNote: 'Analysis could not be completed.',
+    types: {
+      blood_test: 'Blood test',
+      imaging: 'Imaging / scan',
+      discharge_summary: 'Discharge summary',
+      prescription: 'Prescription',
+      other: 'Other',
+    },
+    statuses: {
+      pending: 'Pending analysis',
+      processing: 'Analyzing',
+      done: 'Analyzed',
+      failed: 'Analysis failed',
+    },
+    deleteDialog: {
+      title: 'Delete this medical report?',
+      description:
+        'This permanently deletes the private file and extracted findings from your vault.',
+      keepConditionsOption: 'Keep confirmed health conditions',
+      keepConditionsHint:
+        'Confirmed conditions from this report stay on your health profile as manual entries.',
+      deleteConditionsOption: 'Delete conditions from this report too',
+      deleteConditionsHint:
+        'Removes any health conditions that came only from this report.',
+      confirmButton: 'Delete report',
+      deletingButton: 'Deleting...',
+      cancelButton: 'Cancel',
+      deletedSuccess: 'Report deleted.',
+    },
+    analysis: {
+      aiPrivacyNote:
+        'AI analysis privacy note: When you consent, this file is sent securely to an AI service to extract test values and suggest possible conditions. Nothing is added to your emergency card until you confirm it.',
+      aiConsentLabel: 'I consent to send this report to the AI analysis service',
+      aiConsentRequired: 'Please tick the AI analysis consent box before running analysis.',
+      analyzeButton: 'Analyze report',
+      retryButton: 'Retry analysis',
+      analyzingLabel: 'Analyzing...',
+      stuckNotice: 'Analysis appears stuck. You can safely retry it.',
+      reviewButton: 'Review findings & conditions',
+      hideReviewButton: 'Hide details',
+      disclaimer:
+        'AI analysis may contain errors and is not a medical diagnosis. Always verify findings and conditions with your doctor.',
+      loadingDetails: 'Loading extracted findings and conditions...',
+      findingsHeading: 'Extracted findings',
+      noFindings: 'No structured lab measurements were extracted from this report.',
+      colTest: 'Test',
+      colValue: 'Value',
+      colRange: 'Reference range',
+      colFlag: 'Flag',
+      flags: {
+        normal: 'Normal',
+        low: 'Low',
+        high: 'High',
+        critical: 'Critical',
+        unknown: 'Unknown',
+      },
+      suggestedHeading: 'Suggested conditions to confirm',
+      suggestedHint:
+        'These suggestions are hidden from your emergency card until you confirm them.',
+      noSuggested: 'No unconfirmed suggestions remaining for this report.',
+      evidenceLabel: 'Evidence',
+      editNameLabel: 'Condition name',
+      markCriticalLabel: 'Mark as critical',
+      confirmButton: 'Confirm',
+      dismissButton: 'Dismiss',
+      confirmedHeading: 'Confirmed conditions from this report',
+      criticalBadge: 'Critical',
+      manualBadge: 'Manual',
+      addManualHeading: 'Add a condition manually',
+      addManualPlaceholder: 'e.g. Type 2 Diabetes, Hypertension',
+      addManualButton: 'Add condition',
+      duplicateConditionError: 'This condition already exists for this person.',
+      conditionNameRequired: 'Please enter a condition name.',
+      confirmedSuccess: 'Condition confirmed.',
+      dismissedSuccess: 'Suggestion dismissed.',
+      addedSuccess: 'Condition added.',
+      savedSuccess: 'Condition updated.',
+    },
+    timeline: {
+      heading: 'Medical reports & health timeline',
+      subtitle:
+        'Uploaded reports, key abnormal findings, and confirmed or resolved health conditions sorted by date.',
+      openVaultButton: 'Open Medical reports vault',
+      loading: 'Loading medical timeline...',
+      emptyTitle: 'No medical reports or confirmed conditions yet',
+      emptyBody:
+        'Upload a report in your Medical reports vault and confirm any extracted conditions to see them in this timeline.',
+      reportBadge: 'Report',
+      conditionBadge: 'Condition',
+      resolvedBadge: 'Resolved',
+      confirmedBadge: 'Confirmed',
+      abnormalFindingsLabel: 'Key abnormal findings',
+      readOnlySharedNotice:
+        'Showing shared records permitted by this family member (read-only).',
+    },
+    doctorView: {
+      conditionsHeading: 'Confirmed & resolved health conditions',
+      reportsHeading: 'Shared medical reports',
+      readOnlyBadge: 'Read-only',
+      profileNotShared: 'Not shared by patient.',
+      recordsUnavailable:
+        'Shared conditions or reports are currently unavailable or access has ended.',
+      noConditions: 'No confirmed or resolved conditions shared.',
+      noReports: 'No medical reports shared.',
+      openReportButton: 'Open report',
+      openReportFailed: 'Could not open this report. Access may have expired.',
+      demoReportNotice: 'Demo report preview only — no private file is stored in demo mode.',
+      sourceReportWithDate: (title, date) =>
+        date ? `Source report: ${title} · ${date}` : `Source report: ${title}`,
+      sourceManualWithDate: (date) =>
+        date ? `Added manually · ${date}` : 'Added manually',
+    },
+    prescriptionWarnings: {
+      heading: 'Soft cautions from your confirmed health conditions',
+      nonBlockingBadge: 'Informational · non-blocking',
+      subtitle:
+        'Based on confirmed conditions on your health profile, review these points in addition to the fixed safety check. You can still confirm and save your prescription.',
+      conditionMatchLabel: (condition) => `Condition: ${condition}`,
+      footerNote:
+        'Always ask your doctor or pharmacist before making any changes to your medicines.',
+    },
+    offlineQueue: {
+      heading: 'Queued offline uploads',
+      subtitle:
+        'Stored locally on this device until you are back online. Signing out clears queued files.',
+      offlineFormNotice:
+        'You are offline. Submitting now saves the file locally and uploads it automatically when you reconnect.',
+      queueButton: 'Queue report for upload',
+      queuedSuccess: 'Queued, will upload when online.',
+      queueStorageError:
+        'Could not save this file to offline storage on this device. Please try again when online.',
+      uploadNowButton: 'Upload now',
+      statusQueued: 'Queued, will upload when online',
+      statusUploading: 'Uploading...',
+      statusFailed: 'Upload paused — tap Retry',
+      willAnalyzeNote: 'AI analysis consented (will run after upload)',
+      noAnalysisNote: 'Upload only (no AI analysis)',
+      retryItemButton: 'Retry',
+      cancelItemButton: 'Cancel',
+      cancelledNotice: 'Queued upload cancelled.',
+      syncedNotice: (count) =>
+        count === 1
+          ? '1 queued report uploaded.'
+          : `${count} queued reports uploaded.`,
+    },
   },
 };
 
@@ -1894,5 +2287,11 @@ export const EN_UI_STRING_KEYS: readonly string[] = [
   "Upcoming patient in 15 minutes",
   "Time for your medicine",
   "Snooze 15 min",
-  "Your prescription is read to find medicine names and doses. Always check the result with your doctor or pharmacist."
+  "Your prescription is read to find medicine names and doses. Always check the result with your doctor or pharmacist.",
+  "Medical reports vault",
+  "Upload and store private lab reports and scans.",
+  "Cardiology Follow-up & ECG Summary",
+  "Blood pressure stable on current therapy; routine follow-up advised.",
+  "Annual Blood Panel",
+  "Routine CBC and metabolic panel reviewed."
 ] as const;

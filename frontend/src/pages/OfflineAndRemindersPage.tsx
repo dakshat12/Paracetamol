@@ -16,6 +16,7 @@ import { PageHeaderBand } from '../components/layout/PageHeaderBand';
 import { useDoseLogs } from '../context/DoseLogContext';
 import {
   NOTIFICATION_PREF_STORAGE_KEY,
+  OFFLINE_SNAPSHOT_UPDATED_EVENT,
   buildCaregiverMessage,
   buildOfflineSnapshot,
   buildSmsUrl,
@@ -85,11 +86,14 @@ export function OfflineAndRemindersPage() {
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
+    const onSnapshotUpdated = () => setSnapshot(readOfflineSnapshot());
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener(OFFLINE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener(OFFLINE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
     };
   }, []);
 

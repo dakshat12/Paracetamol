@@ -1,3 +1,5 @@
+import type { ConfirmedConditionItem } from '../lib/confirmedHealthProfile';
+
 export interface ProfileMedicine {
   id: string;
   name: string;
@@ -18,6 +20,7 @@ export interface PatientProfile {
   weightKg: string;
   allergies: string[];
   conditions: string[];
+  confirmedConditions?: ConfirmedConditionItem[];
   kidneyNotes: string;
   liverNotes: string;
   medicines: ProfileMedicine[];
@@ -25,6 +28,15 @@ export interface PatientProfile {
   emergencyContactName: string;
   emergencyContactRelation: string;
   emergencyContactPhone: string;
+  /** Signed-in metadata: true when viewing an approved family member's shared profile (read-only). */
+  isReadOnlyShared?: boolean;
+  /** Underlying Supabase user_id owning this profile's rows. */
+  ownerUserId?: string;
+  /** Non-null when this profile represents one of the user's child_profiles. */
+  childProfileId?: string | null;
+  /** Granular sharing flags for read-only family profiles. */
+  shareProfile?: boolean;
+  shareRecords?: boolean;
 }
 
 export const INITIAL_DEMO_PROFILES: PatientProfile[] = [

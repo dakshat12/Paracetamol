@@ -11,6 +11,7 @@ import {
 import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { clearHealthStorageOnSignOut } from '../lib/remindersAndOffline';
+import { clearOfflineReportQueue } from '../lib/offlineReportQueue';
 import {
   isSessionExpiredError,
   toPlainServiceError,
@@ -568,6 +569,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     voluntarySignOutRef.current = true;
     setIsDoctorDemo(false);
     clearHealthStorageOnSignOut();
+    await clearOfflineReportQueue();
     try {
       if (supabase) {
         await withTimeout(supabase.auth.signOut(), 8000);
@@ -585,6 +587,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const handleSessionExpired = useCallback(async () => {
     voluntarySignOutRef.current = true;
     clearHealthStorageOnSignOut();
+    await clearOfflineReportQueue();
     try {
       if (supabase) {
         await withTimeout(supabase.auth.signOut(), 6000);

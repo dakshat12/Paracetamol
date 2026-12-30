@@ -8,14 +8,24 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  FileText,
+  FolderHeart,
+  Loader2,
   ShieldAlert,
   SkipForward,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useAppSettings } from '../context/AppSettingsContext';
 import { useDemoFamily } from '../context/DemoFamilyContext';
 import { useDoseLogs } from '../context/DoseLogContext';
 import { usePageSpeechData } from '../context/PageSpeechContext';
 import { PersonChooser } from '../components/layout/PersonChooser';
 import { PageHeaderBand, type HeaderSummaryItem } from '../components/layout/PageHeaderBand';
+import { getTranslation } from '../i18n';
+import {
+  loadHealthTimelineForPerson,
+  type HealthTimelineEvent,
+} from '../lib/confirmedHealthProfile';
 import {
   computeLast30DaysLine,
   computeMonthlyOnTimeBars,
@@ -37,13 +47,65 @@ const RANGE_OPTIONS: { id: HistoryRange; label: string }[] = [
 ];
 
 export function HistoryPage() {
+  const { user, handleSessionExpired } = useAuth();
+  const { language } = useAppSettings();
+  const t = getTranslation(language);
+  const tl = t.medicalReports.timeline;
+  const tr = t.medicalReports;
+
   const { activeProfile, isSignedInMode } = useDemoFamily();
   const { doses, logs, todayDateKey } = useDoseLogs();
   const { updatePageSpeechData } = usePageSpeechData();
 
   const [range, setRange] = useState<HistoryRange>('month');
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayDateKey);
+  const [timelineEvents, setTimelineEvents] = useState<HealthTimelineEvent[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState<boolean>(false);
   const isDemo = !isSignedInMode;
+
+  useEffect(() => {
+    if (!isSignedInMode || !user) {
+      setTimelineEvents([]);
+      setTimelineLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setTimelineLoading(true);
+    const targetUserId = activeProfile.ownerUserId || user.id;
+    const familyMemberId = activeProfile.childProfileId ?? null;
+    const includeReports = activeProfile.isReadOnlyShared
+      ? Boolean(activeProfile.shareRecords)
+      : true;
+    const includeConditions = activeProfile.isReadOnlyShared
+      ? Boolean(activeProfile.shareProfile || activeProfile.shareRecords)
+      : true;
+
+    void loadHealthTimelineForPerson({
+      targetUserId,
+      familyMemberId,
+      includeReports,
+      includeConditions,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.sessionExpired) void handleSessionExpired();
+      setTimelineEvents(res.events);
+      setTimelineLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isSignedInMode,
+    user,
+    activeProfile.ownerUserId,
+    activeProfile.childProfileId,
+    activeProfile.isReadOnlyShared,
+    activeProfile.shareRecords,
+    activeProfile.shareProfile,
+    handleSessionExpired,
+  ]);
 
   const profileLogs = useMemo(
     () => logs.filter((entry) => entry.profileId === activeProfile.id),
@@ -1107,6 +1169,147 @@ export function HistoryPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Unified medical reports, abnormal findings & confirmed/resolved conditions timeline */}
+      {isSignedInMode && (
+        <section
+          aria-labelledby="medical-timeline-heading"
+          className="glass-card space-y-5 p-6 sm:p-7"
+        >
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="space-y-1">
+              <h2 id="medical-timeline-heading" className="type-heading text-ink">
+                {tl.heading}
+              </h2>
+              <p className="max-w-[60ch] type-caption text-muted">{tl.subtitle}</p>
+            </div>
+
+            {!activeProfile.isReadOnlyShared && (
+              <Link
+                to="/app/medical-reports"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-ink no-underline hover:bg-subtle"
+              >
+                <FolderHeart className="h-4 w-4 text-primary" aria-hidden="true" />
+                <span>{tl.openVaultButton}</span>
+              </Link>
+            )}
+          </div>
+
+          {activeProfile.isReadOnlyShared && (
+            <p className="rounded-[14px] bg-subtle px-4 py-2.5 type-caption font-bold text-accent-text">
+              {tl.readOnlySharedNotice}
+            </p>
+          )}
+
+          {timelineLoading ? (
+            <div role="status" className="flex items-center gap-2.5 type-caption text-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+              <span>{tl.loading}</span>
+            </div>
+          ) : timelineEvents.length === 0 ? (
+            <div className="rounded-[18px] border border-border-subtle bg-canvas p-5 space-y-1.5">
+              <h3 className="type-body font-bold text-ink">{tl.emptyTitle}</h3>
+              <p className="type-caption text-muted">{tl.emptyBody}</p>
+            </div>
+          ) : (
+            <ol className="space-y-3">
+              {timelineEvents.map((ev) => (
+                <li
+                  key={ev.id}
+                  className="rounded-[20px] border border-border-subtle bg-canvas p-4 sm:p-5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ev.kind === 'report' ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-3 py-1 text-[12px] font-bold text-accent-text">
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tl.reportBadge}</span>
+                          </span>
+                          <span className="inline-flex items-center rounded-full border border-border-subtle bg-card px-2.5 py-0.5 text-[12px] font-bold text-ink">
+                            {tr.types[ev.reportType]}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            className={[
+                              'inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-bold',
+                              ev.isCritical
+                                ? 'bg-danger-bg text-danger-fg'
+                                : ev.status === 'resolved'
+                                  ? 'bg-safe-bg text-safe-fg'
+                                  : 'bg-subtle text-accent-text',
+                            ].join(' ')}
+                          >
+                            {ev.isCritical && (
+                              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {ev.status === 'resolved'
+                                ? tl.resolvedBadge
+                                : tl.confirmedBadge}
+                            </span>
+                          </span>
+                          {ev.isCritical && (
+                            <span className="inline-flex items-center rounded-full border border-danger-fg/30 bg-card px-2.5 py-0.5 text-[11px] font-bold text-danger-fg">
+                              {t.emergency.criticalConditionBadge}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <time className="type-caption font-bold text-muted">
+                      {formatDateKeyReadable(ev.dateKey)}
+                    </time>
+                  </div>
+
+                  {ev.kind === 'report' ? (
+                    <>
+                      <h3 className="type-body font-bold text-ink">{ev.title}</h3>
+                      {ev.summary && <p className="type-caption text-muted">{ev.summary}</p>}
+                      {ev.abnormalFindings.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-[12px] font-bold text-muted">
+                            {tl.abnormalFindingsLabel}
+                          </p>
+                          <ul className="flex flex-wrap gap-2">
+                            {ev.abnormalFindings.map((f) => (
+                              <li
+                                key={f.id}
+                                className={[
+                                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-bold',
+                                  f.flag === 'critical'
+                                    ? 'border-danger-fg/35 bg-danger-bg text-danger-fg'
+                                    : 'border-caution-fg/35 bg-caution-bg text-caution-fg',
+                                ].join(' ')}
+                              >
+                                <span>{f.name}:</span>
+                                <span>{[f.value, f.unit].filter(Boolean).join(' ')}</span>
+                                <span>({tr.analysis.flags[f.flag]})</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <h3 className="type-body font-bold text-ink">{ev.name}</h3>
+                      {ev.reportTitle && (
+                        <p className="type-caption text-muted">
+                          {t.emergency.sourceReportLabel(ev.reportTitle, '')}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       )}
     </div>
   );
