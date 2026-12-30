@@ -1893,5 +1893,6 @@ export const EN_UI_STRING_KEYS: readonly string[] = [
   "Appointment in 10 minutes",
   "Upcoming patient in 15 minutes",
   "Time for your medicine",
-  "Snooze 15 min"
+  "Snooze 15 min",
+  "Your prescription is read to find medicine names and doses. Always check the result with your doctor or pharmacist."
 ] as const;

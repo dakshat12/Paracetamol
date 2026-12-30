@@ -1745,5 +1745,6 @@ export const HI_UI_STRINGS: Record<string, string> = {
   "Appointment in 10 minutes": "10 मिनट में अपॉइंटमेंट",
   "Upcoming patient in 15 minutes": "15 मिनट में अगला मरीज़",
   "Time for your medicine": "आपकी दवा का समय हो गया है",
-  "Snooze 15 min": "15 मिनट बाद याद दिलाएँ"
+  "Snooze 15 min": "15 मिनट बाद याद दिलाएँ",
+  "Your prescription is read to find medicine names and doses. Always check the result with your doctor or pharmacist.": "दवाओं के नाम और खुराक खोजने के लिए आपका पर्चा पढ़ा जाता है। परिणाम की पुष्टि हमेशा अपने डॉक्टर या फ़ार्मासिस्ट से करें।"
 };

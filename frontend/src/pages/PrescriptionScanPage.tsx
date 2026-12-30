@@ -705,13 +705,23 @@ export function PrescriptionScanPage() {
               </p>
             </div>
 
-            <div
-              role="note"
-              className="rounded-[20px] border border-caution-fg/25 bg-caution-bg p-4 type-caption font-bold text-caution-fg"
-            >
-              Development reminder: use only made-up sample prescriptions. Do not upload real
-              patient prescriptions.
-            </div>
+            {import.meta.env.DEV ? (
+              <div
+                role="note"
+                className="rounded-[20px] border border-caution-fg/25 bg-caution-bg p-4 type-caption font-bold text-caution-fg"
+              >
+                Development reminder: use only made-up sample prescriptions. Do not upload real
+                patient prescriptions.
+              </div>
+            ) : (
+              <div
+                role="note"
+                className="rounded-[20px] border border-border-subtle bg-subtle p-4 type-caption font-bold text-ink"
+              >
+                Your prescription is read to find medicine names and doses. Always check the result
+                with your doctor or pharmacist.
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-3" role="tablist" aria-label="Prescription input method">
               <button

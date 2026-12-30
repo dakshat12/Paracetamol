@@ -1745,5 +1745,6 @@ export const MR_UI_STRINGS: Record<string, string> = {
   "Appointment in 10 minutes": "10 मिनिटांत अपॉइंटमेंट",
   "Upcoming patient in 15 minutes": "15 मिनिटांत पुढील रुग्ण",
   "Time for your medicine": "तुमच्या औषधाची वेळ झाली आहे",
-  "Snooze 15 min": "15 मिनिटांनी आठवण करा"
+  "Snooze 15 min": "15 मिनिटांनी आठवण करा",
+  "Your prescription is read to find medicine names and doses. Always check the result with your doctor or pharmacist.": "औषधांची नावे आणि डोस शोधण्यासाठी तुमचे प्रिस्क्रिप्शन वाचले जाते. निकालाची खात्री नेहमी तुमच्या डॉक्टर किंवा फार्मासिस्टकडून करून घ्या."
 };

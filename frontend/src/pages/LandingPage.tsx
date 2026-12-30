@@ -477,19 +477,21 @@ export function LandingPage() {
                 </p>
               </div>
 
-              <Link
-                to="/app/testing#limitations"
-                onClick={enterGuestDemo}
-                className="inline-flex min-h-[56px] items-center gap-3 rounded-full bg-card py-2 pl-6 pr-2.5 type-body font-bold text-ink no-underline transition-colors hover:bg-subtle"
-              >
-                <span>Read how we tested</span>
-                <span
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-subtle text-accent"
-                  aria-hidden="true"
+              {import.meta.env.DEV && (
+                <Link
+                  to="/app/testing#limitations"
+                  onClick={enterGuestDemo}
+                  className="inline-flex min-h-[56px] items-center gap-3 rounded-full bg-card py-2 pl-6 pr-2.5 type-body font-bold text-ink no-underline transition-colors hover:bg-subtle"
                 >
-                  <ArrowRight className="h-4 w-4" />
-                </span>
-              </Link>
+                  <span>Read how we tested</span>
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-subtle text-accent"
+                    aria-hidden="true"
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                </Link>
+              )}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-3">

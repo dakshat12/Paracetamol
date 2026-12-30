@@ -114,6 +114,52 @@ export function readOfflineSnapshot(
   }
 }
 
+export const HEALTH_DATA_STORAGE_KEYS: readonly string[] = [
+  OFFLINE_SNAPSHOT_STORAGE_KEY,
+  NOTIFICATION_PREF_STORAGE_KEY,
+  'paracetamol.doseLogs.v2',
+  'paracetamol.doseLogs.v1',
+  'paracetamol.demoClockMinutes.v1',
+  'paracetamol.reminders.fired.v1',
+  'paracetamol.demo.insurance.policies.v1',
+  'paracetamol.demo.insurance.claims.v1',
+  'paracetamol.demo.vitals.v1',
+  'paracetamol.demo.inventory.v1',
+  'paracetamol.demo.childStickers.v1',
+];
+
+export function clearHealthStorageOnSignOut(
+  storage: Pick<Storage, 'removeItem'> | undefined = typeof localStorage !== 'undefined'
+    ? localStorage
+    : undefined,
+): void {
+  if (storage) {
+    for (const key of HEALTH_DATA_STORAGE_KEYS) {
+      try {
+        storage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith('paracetamol.doctorProfilePromptDismissed')) {
+          toRemove.push(key);
+        }
+      }
+      for (const key of toRemove) {
+        sessionStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
 export function clearOfflineSnapshot(
   storage: Pick<Storage, 'removeItem'> | undefined = typeof localStorage !== 'undefined'
     ? localStorage

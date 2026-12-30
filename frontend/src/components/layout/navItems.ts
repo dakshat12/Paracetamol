@@ -205,13 +205,17 @@ export const NAV_GROUPS: NavGroup[] = [
         description: 'Dose alerts, caregiver links, and offline card.',
         icon: BellRing,
       },
-      {
-        to: '/app/testing',
-        label: 'How we tested',
-        homeTitle: 'How we tested',
-        description: 'Live safety test numbers and clear limits.',
-        icon: FlaskConical,
-      },
+      ...(import.meta.env.DEV
+        ? [
+            {
+              to: '/app/testing',
+              label: 'How we tested',
+              homeTitle: 'How we tested',
+              description: 'Live safety test numbers and clear limits.',
+              icon: FlaskConical,
+            },
+          ]
+        : []),
     ],
   },
 ];

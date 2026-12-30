@@ -25,7 +25,7 @@ const FOOTER_COLUMNS: FooterColumn[] = [
     links: [
       { label: 'Safety check', to: '/app/safety' },
       { label: 'Emergency card', to: '/app/card' },
-      { label: 'How we tested', to: '/app/testing' },
+      ...(import.meta.env.DEV ? [{ label: 'How we tested', to: '/app/testing' }] : []),
     ],
   },
   {
@@ -40,7 +40,7 @@ const FOOTER_COLUMNS: FooterColumn[] = [
     heading: 'Legal',
     links: [
       { label: 'Privacy', to: '/app/privacy' },
-      { label: 'Limitations', to: '/app/testing#limitations' },
+      ...(import.meta.env.DEV ? [{ label: 'Limitations', to: '/app/testing#limitations' }] : []),
       { label: 'Reminders and offline', to: '/app/offline' },
     ],
   },
@@ -105,12 +105,14 @@ export function SiteFooter({ hasMobileTabBar = false }: SiteFooterProps) {
         {/* Small row above the wordmark so nothing overlaps the big decorative wordmark */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border-subtle pt-5 type-caption text-muted">
           <p>Paracetamol · Family medicine safety · Rules decide safety, not AI.</p>
-          <Link
-            to="/app/testing#limitations"
-            className="inline-flex min-h-[44px] items-center font-bold text-accent-text underline underline-offset-4 hover:text-primary-hover"
-          >
-            Limitations
-          </Link>
+          {import.meta.env.DEV && (
+            <Link
+              to="/app/testing#limitations"
+              className="inline-flex min-h-[44px] items-center font-bold text-accent-text underline underline-offset-4 hover:text-primary-hover"
+            >
+              Limitations
+            </Link>
+          )}
         </div>
       </div>
 

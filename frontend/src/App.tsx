@@ -80,7 +80,7 @@ export function App() {
                       <Route path="child-routine" element={<ChildRoutinePage />} />
                       <Route path="learn" element={<EducationHubPage />} />
                       <Route path="learn/:slug" element={<EducationHubPage />} />
-                      <Route path="testing" element={<TestingPage />} />
+                      {import.meta.env.DEV && <Route path="testing" element={<TestingPage />} />}
                       <Route path="all" element={<AllPage />} />
                     </Route>
                   </Route>
