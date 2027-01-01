@@ -12,7 +12,11 @@ import { useDemoFamily } from '../../context/DemoFamilyContext';
 import { useSafetyCheck } from '../../context/SafetyCheckContext';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
-import { getStockStatus, loadDemoInventory } from '../../lib/inventoryStore';
+import {
+  getStockStatus,
+  INVENTORY_UPDATED_EVENT,
+  loadDemoInventory,
+} from '../../lib/inventoryStore';
 import { formatIstDateTime } from '../../lib/appointmentsExport';
 
 export function SafetyContextCard() {
@@ -96,13 +100,55 @@ export function SafetyContextCard() {
 
 export function LowStockContextCard() {
   const { activeProfile, isSignedInMode } = useDemoFamily();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+
+  const [signedInLow, setSignedInLow] = useState<
+    { id: string; medicineName: string; quantityOnHand: number; unitLabel: string }[]
+  >([]);
+  const [demoTick, setDemoTick] = useState(0);
+
+  useEffect(() => {
+    const syncStock = () => {
+      if (!isSignedInMode) {
+        setDemoTick((n) => n + 1);
+        return;
+      }
+      if (!userId || !supabase) {
+        setSignedInLow([]);
+        return;
+      }
+      void supabase
+        .from('medicine_inventory')
+        .select('id, medicine_name, quantity_on_hand, unit_label, refill_threshold')
+        .eq('patient_user_id', userId)
+        .order('medicine_name', { ascending: true })
+        .then(({ data }) => {
+          if (!Array.isArray(data)) return;
+          setSignedInLow(
+            data
+              .filter((row) => Number(row.quantity_on_hand) <= Number(row.refill_threshold))
+              .map((row) => ({
+                id: String(row.id),
+                medicineName: String(row.medicine_name),
+                quantityOnHand: Number(row.quantity_on_hand),
+                unitLabel: String(row.unit_label || 'tablets'),
+              })),
+          );
+        });
+    };
+
+    syncStock();
+    window.addEventListener(INVENTORY_UPDATED_EVENT, syncStock);
+    return () => window.removeEventListener(INVENTORY_UPDATED_EVENT, syncStock);
+  }, [isSignedInMode, userId]);
 
   const lowStockItems = useMemo(() => {
-    if (isSignedInMode) return [];
+    if (isSignedInMode) return signedInLow;
     return loadDemoInventory()
       .filter((item) => item.profileId === activeProfile.id)
       .filter((item) => getStockStatus(item) !== 'ok');
-  }, [activeProfile.id, isSignedInMode]);
+  }, [activeProfile.id, isSignedInMode, signedInLow, demoTick]);
 
   return (
     <section
@@ -122,11 +168,7 @@ export function LowStockContextCard() {
         )}
       </div>
 
-      {isSignedInMode ? (
-        <p className="type-caption text-muted">
-          Track stock counts and low-stock refill alerts on the Refills screen.
-        </p>
-      ) : lowStockItems.length === 0 ? (
+      {lowStockItems.length === 0 ? (
         <p className="type-caption text-muted">
           No medicines are below refill levels for {activeProfile.shortName}.
         </p>
@@ -162,6 +204,7 @@ export function LowStockContextCard() {
 export function NextAppointmentContextCard() {
   const { isSignedInMode } = useDemoFamily();
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const [nextAppt, setNextAppt] = useState<{
     slotStart: string;
     visitType: string;
@@ -169,7 +212,7 @@ export function NextAppointmentContextCard() {
   } | null>(null);
 
   useEffect(() => {
-    if (!isSignedInMode || !supabase || !user) {
+    if (!isSignedInMode || !supabase || !userId) {
       setNextAppt(null);
       return;
     }
@@ -177,7 +220,7 @@ export function NextAppointmentContextCard() {
     void supabase
       .from('appointments')
       .select('slot_start, visit_type, status')
-      .eq('patient_user_id', user.id)
+      .eq('patient_user_id', userId)
       .in('status', ['pending', 'accepted', 'reschedule_suggested'])
       .gte('slot_start', new Date().toISOString())
       .order('slot_start', { ascending: true })
@@ -194,7 +237,7 @@ export function NextAppointmentContextCard() {
     return () => {
       cancelled = true;
     };
-  }, [isSignedInMode, user]);
+  }, [isSignedInMode, userId]);
 
   return (
     <section

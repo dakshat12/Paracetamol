@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -37,7 +38,36 @@ interface DemoFamilyContextValue {
   setActiveProfileId: (id: string) => void;
   updateActiveProfile: (updates: Partial<PatientProfile>) => void;
   addMedicineToActiveProfile: (medicine: Omit<ProfileMedicine, 'id'>) => void;
+  updateMedicineScheduleInActiveProfile: (medicineId: string, nextScheduleNote: string) => void;
   removeMedicineFromActiveProfile: (medicineId: string) => void;
+}
+
+const MEDICINES_SYNC_CHANNEL = 'paracetamol-medicines-sync';
+
+function syncOfflineSnapshotProfile(nextProfile: PatientProfile): void {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const existingSnap = readOfflineSnapshot();
+  const refreshedSnap = buildOfflineSnapshot({
+    profile: nextProfile,
+    todayDateKey: existingSnap?.todayDateKey || toLocalDateKey(new Date()),
+    todayStates: [],
+    isDemo: false,
+  });
+  if (existingSnap && existingSnap.profile.id === nextProfile.id) {
+    refreshedSnap.todaySchedule = existingSnap.todaySchedule;
+  }
+  saveOfflineSnapshot(refreshedSnap);
+}
+
+function broadcastMedicinesSync(userId: string): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel(MEDICINES_SYNC_CHANNEL);
+    ch.postMessage({ type: 'medicines-changed', userId });
+    ch.close();
+  } catch {
+    // Ignore environments without BroadcastChannel support
+  }
 }
 
 const DemoFamilyContext = createContext<DemoFamilyContextValue | null>(null);
@@ -94,8 +124,9 @@ export function buildEmptySignedInProfile(
 export function DemoFamilyProvider({ children }: { children: ReactNode }) {
   const { announce } = useAppSettings();
   const { user, profile: authProfile, role, handleSessionExpired } = useAuth();
+  const userId = user?.id ?? null;
 
-  const isSignedInMode = Boolean(user && supabase && role !== 'doctor' && role !== 'admin');
+  const isSignedInMode = Boolean(userId && supabase && role !== 'doctor' && role !== 'admin');
 
   const [demoProfiles, setDemoProfiles] = useState<PatientProfile[]>(INITIAL_DEMO_PROFILES);
   const [activeDemoId, setActiveDemoId] = useState<string>(INITIAL_DEMO_PROFILES[0].id);
@@ -103,6 +134,26 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
   const [signedInProfiles, setSignedInProfiles] = useState<PatientProfile[]>([]);
   const [activeSignedInId, setActiveSignedInId] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState<number>(0);
+
+  // Track optimistic in-flight medicine inserts so an overlapping initial load
+  // never wipes out a medicine the user just added.
+  const pendingMedicinesRef = useRef<Map<string, ProfileMedicine>>(new Map());
+  const authFullNameRef = useRef<string>(authProfile?.full_name ?? '');
+  authFullNameRef.current = authProfile?.full_name ?? '';
+
+  // Patch self profile name in-place when authProfile.full_name loads, without re-fetching all DB tables
+  useEffect(() => {
+    const nextName = authProfile?.full_name?.trim();
+    if (!isSignedInMode || !userId || !nextName) return;
+    const nextShort = nextName.split(/\s+/)[0] || 'You';
+    setSignedInProfiles((prev) =>
+      prev.map((item) =>
+        item.id === userId && (item.fullName !== nextName || item.shortName !== nextShort)
+          ? { ...item, fullName: nextName, shortName: nextShort }
+          : item,
+      ),
+    );
+  }, [isSignedInMode, userId, authProfile?.full_name]);
 
   // Refresh confirmed conditions when MedicalReportsPage / ReviewPanel updates them
   useEffect(() => {
@@ -113,23 +164,106 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Cross-tab & Supabase Realtime sync for medicines so additions/edits/removals
+  // appear immediately without needing a page refresh.
+  useEffect(() => {
+    if (!isSignedInMode || !userId || !supabase) return;
+    const client = supabase;
+    let disposed = false;
+
+    const reloadOwnMedicines = async () => {
+      try {
+        const { data: medRows, error } = await withTimeout(
+          client
+            .from('medicines')
+            .select('id, name, schedule_note, resolved_ingredient')
+            .eq('patient_user_id', userId)
+            .order('created_at', { ascending: true }),
+          10000,
+        );
+        if (disposed || error || !medRows) return;
+        const dbMeds: ProfileMedicine[] = medRows.map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          scheduleNote: formatMedicineLineText(String(row.schedule_note || '')),
+          resolvedIngredient: (row.resolved_ingredient as string | null) ?? null,
+        }));
+        const pendingExtras = Array.from(pendingMedicinesRef.current.values());
+        const mergedMeds = [...dbMeds, ...pendingExtras];
+        setSignedInProfiles((prev) =>
+          prev.map((item) => {
+            if (item.id !== userId) return item;
+            const next = {
+              ...item,
+              medicines: mergedMeds,
+              currentMedicines: mergedMeds.map(formatMedicineLine),
+            };
+            syncOfflineSnapshotProfile(next);
+            return next;
+          }),
+        );
+      } catch {
+        // Non-blocking background sync
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(MEDICINES_SYNC_CHANNEL);
+        channel.onmessage = (event) => {
+          if (event.data?.type === 'medicines-changed' && event.data?.userId === userId) {
+            void reloadOwnMedicines();
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const realtimeChannel = client
+      .channel(`medicines-live-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'medicines',
+          filter: `patient_user_id=eq.${userId}`,
+        },
+        () => {
+          if (pendingMedicinesRef.current.size === 0) {
+            void reloadOwnMedicines();
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      disposed = true;
+      channel?.close();
+      void client.removeChannel(realtimeChannel);
+    };
+  }, [isSignedInMode, userId]);
+
   // Load signed-in user's profile, own child profiles, and approved shared family members
   useEffect(() => {
-    if (!isSignedInMode || !user || !supabase) {
+    if (!isSignedInMode || !userId || !supabase) {
       setSignedInProfiles([]);
       setActiveSignedInId('');
+      pendingMedicinesRef.current.clear();
       return;
     }
 
     const client = supabase;
     let cancelled = false;
     const base = buildEmptySignedInProfile(
-      user.id,
-      authProfile?.full_name ?? '',
+      userId,
+      authFullNameRef.current,
       role || 'patient',
     );
     setSignedInProfiles((prev) => (prev.length > 0 ? prev : [base]));
-    setActiveSignedInId((prev) => prev || user.id);
+    setActiveSignedInId((prev) => prev || userId);
 
     void (async () => {
       try {
@@ -144,28 +278,28 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
             client
               .from('patient_profiles')
               .select('*')
-              .eq('user_id', user.id)
+              .eq('user_id', userId)
               .maybeSingle(),
             client
               .from('medicines')
               .select('id, name, schedule_note, resolved_ingredient')
-              .eq('patient_user_id', user.id)
+              .eq('patient_user_id', userId)
               .order('created_at', { ascending: true }),
             loadConfirmedConditionsForPerson({
-              targetUserId: user.id,
+              targetUserId: userId,
               familyMemberId: null,
             }),
             client
               .from('child_profiles')
               .select('id, full_name, age, allergies, conditions, notes')
-              .eq('parent_user_id', user.id)
+              .eq('parent_user_id', userId)
               .order('created_at', { ascending: true }),
             client
               .from('family_members')
               .select(
                 'id, patient_user_id, share_profile, share_medicines, share_records, status',
               )
-              .eq('caregiver_user_id', user.id)
+              .eq('caregiver_user_id', userId)
               .eq('status', 'approved'),
           ]),
           12000,
@@ -182,12 +316,14 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        const medicines: ProfileMedicine[] = (medRows ?? []).map((row) => ({
+        const dbMedicines: ProfileMedicine[] = (medRows ?? []).map((row) => ({
           id: String(row.id),
           name: String(row.name),
           scheduleNote: formatMedicineLineText(String(row.schedule_note || '')),
           resolvedIngredient: (row.resolved_ingredient as string | null) ?? null,
         }));
+        const pendingExtras = Array.from(pendingMedicinesRef.current.values());
+        const medicines: ProfileMedicine[] = [...dbMedicines, ...pendingExtras];
 
         const manualSelfConditions = Array.isArray(healthRow?.conditions)
           ? (healthRow.conditions as string[])
@@ -220,7 +356,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
           isMinor:
             typeof healthRow?.is_minor === 'boolean'
               ? healthRow.is_minor
-              : readLocalIsMinor(user.id),
+              : readLocalIsMinor(userId),
           city: String(healthRow?.city || ''),
           bloodGroup: String(healthRow?.blood_group || ''),
           weightKg: String(healthRow?.weight_kg || ''),
@@ -258,7 +394,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
             const fullName = String(child.full_name || 'Child');
             const shortName = fullName.split(/\s+/)[0] || fullName;
             const childConfirmed = await loadConfirmedConditionsForPerson({
-              targetUserId: user.id,
+              targetUserId: userId,
               familyMemberId: childId,
             });
             const childReportLookup = new Map(
@@ -303,7 +439,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
               emergencyContactRelation: 'Parent',
               emergencyContactPhone: selfProfile.emergencyContactPhone,
               isReadOnlyShared: false,
-              ownerUserId: user.id,
+              ownerUserId: userId,
               childProfileId: childId,
               shareProfile: true,
               shareRecords: true,
@@ -314,7 +450,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
         // Build approved shared family member profiles (strictly read-only, respecting share flags)
         const eligibleLinks = (sharedLinks ?? []).filter(
           (link) =>
-            String(link.patient_user_id) !== user.id &&
+            String(link.patient_user_id) !== userId &&
             (Boolean(link.share_profile) || Boolean(link.share_records)),
         );
 
@@ -332,95 +468,98 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
             nameById.set(String(row.id), String(row.full_name || 'Family member'));
           }
 
-          for (const link of eligibleLinks) {
-            const patientId = String(link.patient_user_id);
-            const shareProfile = Boolean(link.share_profile);
-            const shareRecords = Boolean(link.share_records);
-            const shareMeds = Boolean(link.share_medicines);
+          const fetchedShared = await Promise.all(
+            eligibleLinks.map(async (link) => {
+              const patientId = String(link.patient_user_id);
+              const shareProfile = Boolean(link.share_profile);
+              const shareRecords = Boolean(link.share_records);
+              const shareMeds = Boolean(link.share_medicines);
 
-            const [pRes, mRes, cRes] = await Promise.all([
-              shareProfile || shareRecords
-                ? client
-                    .from('patient_profiles')
-                    .select('*')
-                    .eq('user_id', patientId)
-                    .maybeSingle()
-                : Promise.resolve({ data: null }),
-              shareMeds
-                ? client
-                    .from('medicines')
-                    .select('id, name, schedule_note, resolved_ingredient')
-                    .eq('patient_user_id', patientId)
-                    .order('created_at', { ascending: true })
-                : Promise.resolve({ data: [] }),
-              loadConfirmedConditionsForPerson({
-                targetUserId: patientId,
-                familyMemberId: null,
-              }),
-            ]);
+              const [pRes, mRes, cRes] = await Promise.all([
+                shareProfile || shareRecords
+                  ? client
+                      .from('patient_profiles')
+                      .select('*')
+                      .eq('user_id', patientId)
+                      .maybeSingle()
+                  : Promise.resolve({ data: null }),
+                shareMeds
+                  ? client
+                      .from('medicines')
+                      .select('id, name, schedule_note, resolved_ingredient')
+                      .eq('patient_user_id', patientId)
+                      .order('created_at', { ascending: true })
+                  : Promise.resolve({ data: [] }),
+                loadConfirmedConditionsForPerson({
+                  targetUserId: patientId,
+                  familyMemberId: null,
+                }),
+              ]);
 
-            const pRow = pRes.data as Record<string, unknown> | null;
-            const sharedMeds: ProfileMedicine[] = ((mRes.data ?? []) as Record<string, unknown>[]).map(
-              (m) => ({
+              const pRow = pRes.data as Record<string, unknown> | null;
+              const sharedMeds: ProfileMedicine[] = (
+                (mRes.data ?? []) as Record<string, unknown>[]
+              ).map((m) => ({
                 id: String(m.id),
                 name: String(m.name),
                 scheduleNote: formatMedicineLineText(String(m.schedule_note || '')),
                 resolvedIngredient: (m.resolved_ingredient as string | null) ?? null,
-              }),
-            );
+              }));
 
-            const sharedRepLookup = new Map(
-              cRes.items
-                .filter((item) => item.reportId && item.reportTitle)
-                .map((item) => [
-                  item.reportId as string,
-                  { title: item.reportTitle as string, report_date: item.reportDate ?? '' },
-                ]),
-            );
-            const mergedShared = mergeConfirmedConditions(
-              cRes.items.map((item) => ({
-                id: item.id,
-                name: item.name,
-                status: 'confirmed',
-                is_critical: item.isCritical,
-                source: item.source === 'profile' ? 'manual' : item.source,
-                report_id: item.reportId,
-                confirmed_at: item.confirmedAt,
-              })),
-              Array.isArray(pRow?.conditions) ? (pRow.conditions as string[]) : [],
-              sharedRepLookup,
-            );
+              const sharedRepLookup = new Map(
+                cRes.items
+                  .filter((item) => item.reportId && item.reportTitle)
+                  .map((item) => [
+                    item.reportId as string,
+                    { title: item.reportTitle as string, report_date: item.reportDate ?? '' },
+                  ]),
+              );
+              const mergedShared = mergeConfirmedConditions(
+                cRes.items.map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  status: 'confirmed',
+                  is_critical: item.isCritical,
+                  source: item.source === 'profile' ? 'manual' : item.source,
+                  report_id: item.reportId,
+                  confirmed_at: item.confirmedAt,
+                })),
+                Array.isArray(pRow?.conditions) ? (pRow.conditions as string[]) : [],
+                sharedRepLookup,
+              );
 
-            const fullName = nameById.get(patientId) || 'Family member';
-            const shortName = fullName.split(/\s+/)[0] || fullName;
+              const fullName = nameById.get(patientId) || 'Family member';
+              const shortName = fullName.split(/\s+/)[0] || fullName;
 
-            sharedProfiles.push({
-              id: `shared:${patientId}`,
-              shortName,
-              fullName,
-              age: typeof pRow?.age === 'number' ? (pRow.age as number) : 0,
-              roleLabel: 'Shared family (read-only)',
-              isChildManaged: false,
-              city: String(pRow?.city || ''),
-              bloodGroup: String(pRow?.blood_group || ''),
-              weightKg: String(pRow?.weight_kg || ''),
-              allergies: Array.isArray(pRow?.allergies) ? (pRow.allergies as string[]) : [],
-              conditions: mergedShared.names,
-              confirmedConditions: mergedShared.detailed,
-              kidneyNotes: String(pRow?.kidney_notes || ''),
-              liverNotes: String(pRow?.liver_notes || ''),
-              medicines: sharedMeds,
-              currentMedicines: sharedMeds.map(formatMedicineLine),
-              emergencyContactName: String(pRow?.emergency_contact_name || ''),
-              emergencyContactRelation: String(pRow?.emergency_contact_relation || ''),
-              emergencyContactPhone: String(pRow?.emergency_contact_phone || ''),
-              isReadOnlyShared: true,
-              ownerUserId: patientId,
-              childProfileId: null,
-              shareProfile,
-              shareRecords,
-            });
-          }
+              return {
+                id: `shared:${patientId}`,
+                shortName,
+                fullName,
+                age: typeof pRow?.age === 'number' ? (pRow.age as number) : 0,
+                roleLabel: 'Shared family (read-only)',
+                isChildManaged: false,
+                city: String(pRow?.city || ''),
+                bloodGroup: String(pRow?.blood_group || ''),
+                weightKg: String(pRow?.weight_kg || ''),
+                allergies: Array.isArray(pRow?.allergies) ? (pRow.allergies as string[]) : [],
+                conditions: mergedShared.names,
+                confirmedConditions: mergedShared.detailed,
+                kidneyNotes: String(pRow?.kidney_notes || ''),
+                liverNotes: String(pRow?.liver_notes || ''),
+                medicines: sharedMeds,
+                currentMedicines: sharedMeds.map(formatMedicineLine),
+                emergencyContactName: String(pRow?.emergency_contact_name || ''),
+                emergencyContactRelation: String(pRow?.emergency_contact_relation || ''),
+                emergencyContactPhone: String(pRow?.emergency_contact_phone || ''),
+                isReadOnlyShared: true,
+                ownerUserId: patientId,
+                childProfileId: null,
+                shareProfile,
+                shareRecords,
+              } satisfies PatientProfile;
+            }),
+          );
+          sharedProfiles.push(...fetchedShared);
         }
 
         if (cancelled) return;
@@ -437,7 +576,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [isSignedInMode, user, authProfile?.full_name, role, handleSessionExpired, refreshTick]);
+  }, [isSignedInMode, userId, role, handleSessionExpired, refreshTick]);
 
   const profiles = useMemo(
     () => (isSignedInMode && signedInProfiles.length > 0 ? signedInProfiles : demoProfiles),
@@ -559,50 +698,86 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
 
   const addMedicineToActiveProfile = useCallback(
     (medicine: Omit<ProfileMedicine, 'id'>) => {
-      if (isSignedInMode && user && supabase) {
+      if (isSignedInMode && userId && supabase) {
         if (activeProfile.isReadOnlyShared || activeProfile.childProfileId) {
           return;
         }
-        const tempId = `temp-${Date.now()}`;
-        const optimistic: ProfileMedicine = { ...medicine, id: tempId };
+        const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const optimistic: ProfileMedicine = {
+          ...medicine,
+          scheduleNote: formatMedicineLineText(medicine.scheduleNote),
+          id: tempId,
+        };
+        pendingMedicinesRef.current.set(tempId, optimistic);
 
-        setSignedInProfiles((prev) =>
-          prev.map((item) => {
-            if (item.id !== user.id) return item;
+        setSignedInProfiles((prev) => {
+          const list =
+            prev.length > 0
+              ? prev
+              : [buildEmptySignedInProfile(userId, authFullNameRef.current, role || 'patient')];
+          return list.map((item) => {
+            if (item.id !== userId) return item;
             const nextMeds = [...item.medicines, optimistic];
-            return {
+            const nextProfile: PatientProfile = {
               ...item,
               medicines: nextMeds,
               currentMedicines: nextMeds.map(formatMedicineLine),
             };
-          }),
-        );
+            syncOfflineSnapshotProfile(nextProfile);
+            return nextProfile;
+          });
+        });
 
         void supabase
           .from('medicines')
           .insert({
-            patient_user_id: user.id,
+            patient_user_id: userId,
             name: medicine.name,
-            schedule_note: medicine.scheduleNote,
+            schedule_note: optimistic.scheduleNote,
             resolved_ingredient: medicine.resolvedIngredient ?? null,
           })
           .select('id')
           .single()
-          .then(({ data }) => {
+          .then(({ data, error }) => {
+            pendingMedicinesRef.current.delete(tempId);
+            if (error) {
+              if (isSessionExpiredError(error)) {
+                void handleSessionExpired();
+              }
+              setSignedInProfiles((prev) =>
+                prev.map((item) => {
+                  if (item.id !== userId) return item;
+                  const nextMeds = item.medicines.filter((m) => m.id !== tempId);
+                  const nextProfile: PatientProfile = {
+                    ...item,
+                    medicines: nextMeds,
+                    currentMedicines: nextMeds.map(formatMedicineLine),
+                  };
+                  syncOfflineSnapshotProfile(nextProfile);
+                  return nextProfile;
+                }),
+              );
+              announce(`Could not save ${medicine.name}. Please try again.`);
+              return;
+            }
             if (!data?.id) return;
+            const realId = String(data.id);
             setSignedInProfiles((prev) =>
               prev.map((item) => {
-                if (item.id !== user.id) return item;
+                if (item.id !== userId) return item;
                 const nextMeds = item.medicines.map((m) =>
-                  m.id === tempId ? { ...m, id: String(data.id) } : m,
+                  m.id === tempId ? { ...m, id: realId } : m,
                 );
-                return {
+                const nextProfile: PatientProfile = {
                   ...item,
                   medicines: nextMeds,
                   currentMedicines: nextMeds.map(formatMedicineLine),
                 };
+                syncOfflineSnapshotProfile(nextProfile);
+                return nextProfile;
               }),
             );
+            broadcastMedicinesSync(userId);
           });
 
         announce(`Saved ${medicine.name} to your account.`);
@@ -611,7 +786,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
 
       const newEntry: ProfileMedicine = {
         ...medicine,
-        id: `${activeDemoId}-med-${Date.now()}`,
+        id: `${activeDemoId}-med-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       };
       setDemoProfiles((prev) =>
         prev.map((profile) => {
@@ -628,30 +803,103 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
     },
     [
       isSignedInMode,
-      user,
+      userId,
+      role,
       activeProfile.isReadOnlyShared,
       activeProfile.childProfileId,
       activeProfile.shortName,
       activeDemoId,
+      handleSessionExpired,
+      announce,
+    ],
+  );
+
+  const updateMedicineScheduleInActiveProfile = useCallback(
+    (medicineId: string, nextScheduleNote: string) => {
+      const cleanedNote = formatMedicineLineText(nextScheduleNote);
+      if (isSignedInMode && userId && supabase) {
+        if (activeProfile.isReadOnlyShared || activeProfile.childProfileId) {
+          return;
+        }
+        setSignedInProfiles((prev) =>
+          prev.map((item) => {
+            if (item.id !== userId) return item;
+            const nextMeds = item.medicines.map((m) =>
+              m.id === medicineId ? { ...m, scheduleNote: cleanedNote } : m,
+            );
+            const nextProfile: PatientProfile = {
+              ...item,
+              medicines: nextMeds,
+              currentMedicines: nextMeds.map(formatMedicineLine),
+            };
+            syncOfflineSnapshotProfile(nextProfile);
+            return nextProfile;
+          }),
+        );
+
+        if (!medicineId.startsWith('temp-')) {
+          void supabase
+            .from('medicines')
+            .update({ schedule_note: cleanedNote })
+            .eq('id', medicineId)
+            .eq('patient_user_id', userId)
+            .then(({ error }) => {
+              if (!error) {
+                broadcastMedicinesSync(userId);
+              } else if (isSessionExpiredError(error)) {
+                void handleSessionExpired();
+              }
+            });
+        }
+
+        announce('Updated medicine schedule.');
+        return;
+      }
+
+      setDemoProfiles((prev) =>
+        prev.map((profile) => {
+          if (profile.id !== activeDemoId || profile.isChildManaged) return profile;
+          const nextMedicines = profile.medicines.map((m) =>
+            m.id === medicineId ? { ...m, scheduleNote: cleanedNote } : m,
+          );
+          return {
+            ...profile,
+            medicines: nextMedicines,
+            currentMedicines: nextMedicines.map(formatMedicineLine),
+          };
+        }),
+      );
+      announce('Updated medicine schedule.');
+    },
+    [
+      isSignedInMode,
+      userId,
+      activeProfile.isReadOnlyShared,
+      activeProfile.childProfileId,
+      activeDemoId,
+      handleSessionExpired,
       announce,
     ],
   );
 
   const removeMedicineFromActiveProfile = useCallback(
     (medicineId: string) => {
-      if (isSignedInMode && user && supabase) {
+      if (isSignedInMode && userId && supabase) {
         if (activeProfile.isReadOnlyShared || activeProfile.childProfileId) {
           return;
         }
+        pendingMedicinesRef.current.delete(medicineId);
         setSignedInProfiles((prev) =>
           prev.map((item) => {
-            if (item.id !== user.id) return item;
+            if (item.id !== userId) return item;
             const nextMeds = item.medicines.filter((m) => m.id !== medicineId);
-            return {
+            const nextProfile: PatientProfile = {
               ...item,
               medicines: nextMeds,
               currentMedicines: nextMeds.map(formatMedicineLine),
             };
+            syncOfflineSnapshotProfile(nextProfile);
+            return nextProfile;
           }),
         );
 
@@ -660,7 +908,14 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
             .from('medicines')
             .delete()
             .eq('id', medicineId)
-            .eq('patient_user_id', user.id);
+            .eq('patient_user_id', userId)
+            .then(({ error }) => {
+              if (!error) {
+                broadcastMedicinesSync(userId);
+              } else if (isSessionExpiredError(error)) {
+                void handleSessionExpired();
+              }
+            });
         }
 
         announce('Removed medicine from your account.');
@@ -682,10 +937,11 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
     },
     [
       isSignedInMode,
-      user,
+      userId,
       activeProfile.isReadOnlyShared,
       activeProfile.childProfileId,
       activeDemoId,
+      handleSessionExpired,
       announce,
     ],
   );
@@ -698,6 +954,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
       setActiveProfileId,
       updateActiveProfile,
       addMedicineToActiveProfile,
+      updateMedicineScheduleInActiveProfile,
       removeMedicineFromActiveProfile,
     }),
     [
@@ -707,6 +964,7 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
       setActiveProfileId,
       updateActiveProfile,
       addMedicineToActiveProfile,
+      updateMedicineScheduleInActiveProfile,
       removeMedicineFromActiveProfile,
     ],
   );

@@ -22,12 +22,10 @@ import {
   type TimeOfDay,
 } from '../data/demoDoses';
 import { useDemoFamily } from '../context/DemoFamilyContext';
-import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
 import { useSafetyCheck } from '../context/SafetyCheckContext';
 import { useDoseLogs, type DoseLogEntry } from '../context/DoseLogContext';
 import { useSpeechFeedback } from '../hooks/useSpeechFeedback';
-import { supabase } from '../lib/supabase';
 import { formatMedicineLineText } from '../lib/formatMedicineText';
 import {
   formatMedicineScheduleNote,
@@ -139,8 +137,7 @@ function StatusBadge({
 }
 
 export function TodayPage() {
-  const { user } = useAuth();
-  const { activeProfile, isSignedInMode, updateActiveProfile } = useDemoFamily();
+  const { activeProfile, isSignedInMode, updateMedicineScheduleInActiveProfile } = useDemoFamily();
   const { language, announce } = useAppSettings();
   const { result: safetyResult, isLoading: safetyLoading } = useSafetyCheck();
   const {
@@ -274,25 +271,7 @@ export function TodayPage() {
       note: formatMedicineLineText(setTimeNote),
     });
 
-    const nextMedicines = activeProfile.medicines.map((m) =>
-      m.id === medId ? { ...m, scheduleNote: nextScheduleNote } : m,
-    );
-    const nextCurrentLines = nextMedicines.map((m) =>
-      m.scheduleNote ? `${m.name} — ${m.scheduleNote}` : m.name,
-    );
-
-    updateActiveProfile({
-      medicines: nextMedicines,
-      currentMedicines: nextCurrentLines,
-    });
-
-    if (isSignedInMode && user && supabase && !medId.startsWith('temp-')) {
-      void supabase
-        .from('medicines')
-        .update({ schedule_note: nextScheduleNote })
-        .eq('id', medId)
-        .eq('patient_user_id', user.id);
-    }
+    updateMedicineScheduleInActiveProfile(medId, nextScheduleNote);
 
     setSettingTimeMedId(null);
     announce('Saved medicine time.');

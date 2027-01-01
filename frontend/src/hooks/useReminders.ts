@@ -54,6 +54,7 @@ function getTodayMidnightMs(dateKey: string): number {
 
 export function useReminders(customDelivery?: ReminderDelivery) {
   const { user, role, isDoctorDemo } = useAuth();
+  const userId = user?.id ?? null;
   const { activeProfile } = useDemoFamily();
   const { doses, todayDateKey, getTodayStatesForProfile, logDoseAction } = useDoseLogs();
   const { announce } = useAppSettings();
@@ -93,7 +94,7 @@ export function useReminders(customDelivery?: ReminderDelivery) {
       return;
     }
 
-    if (!user || !supabase) {
+    if (!userId || !supabase) {
       setAppointments([]);
       return;
     }
@@ -106,7 +107,7 @@ export function useReminders(customDelivery?: ReminderDelivery) {
     void supabase
       .from('appointments')
       .select('id, visit_type, status, slot_start, jitsi_meeting_url')
-      .eq(column, user.id)
+      .eq(column, userId)
       .in('status', isDoctor ? ['accepted'] : ['accepted', 'pending'])
       .gte('slot_start', nowIso)
       .order('slot_start', { ascending: true })
@@ -128,7 +129,7 @@ export function useReminders(customDelivery?: ReminderDelivery) {
     return () => {
       cancelled = true;
     };
-  }, [settings.enabled, isDoctorDemo, user, role]);
+  }, [settings.enabled, isDoctorDemo, userId, role]);
 
   const scheduledDoses = useMemo<ScheduledDoseInput[]>(() => {
     if (role === 'doctor') return [];

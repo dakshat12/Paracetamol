@@ -157,6 +157,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const voluntarySignOutRef = useRef(false);
   const hadSessionRef = useRef(false);
+  const loadedUserIdRef = useRef<string | null>(null);
+  const inFlightUserIdRef = useRef<string | null>(null);
 
   const clearPasswordRecovery = useCallback(() => {
     setIsPasswordRecovery(false);
@@ -244,37 +246,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const fetchPatientProfileComplete = useCallback(
-    async (userId: string, loadedProfile: UserProfileRecord): Promise<boolean> => {
-      if (loadedProfile.role !== 'patient') return true;
-      if (!supabase) return true;
-      if (!loadedProfile.full_name.trim()) return false;
-      try {
-        const { data, error } = await withTimeout(
-          supabase
-            .from('patient_profiles')
-            .select('age')
-            .eq('user_id', userId)
-            .maybeSingle(),
-          10000,
-        );
-        if (error) {
-          // Do not lock out on transient read error; consent check handles network retry
-          return true;
-        }
-        return Boolean(
-          data &&
-            typeof data.age === 'number' &&
-            Number.isFinite(data.age) &&
-            data.age >= 0,
-        );
-      } catch {
-        return true;
-      }
-    },
-    [],
-  );
-
   const markProfileComplete = useCallback((updatedFullName?: string) => {
     setIsProfileComplete(true);
     setIsPatientProfileLoading(false);
@@ -282,6 +253,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setProfile((prev) => (prev ? { ...prev, full_name: updatedFullName.trim() } : prev));
     }
   }, []);
+
+  const loadUserBootstrap = useCallback(
+    async (targetUser: User): Promise<{
+      profile: UserProfileRecord;
+      consent: UserConsentRecord | null;
+      consentError: string | null;
+      isComplete: boolean;
+    }> => {
+      const [loadedProfile, consentRes, patientAgeRes] = await Promise.all([
+        fetchProfile(targetUser),
+        fetchConsent(targetUser.id),
+        supabase
+          ? withTimeout(
+              supabase
+                .from('patient_profiles')
+                .select('age')
+                .eq('user_id', targetUser.id)
+                .maybeSingle(),
+              10000,
+            ).catch(() => ({ data: null, error: { message: 'timeout' } }))
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      let isComplete = true;
+      if (loadedProfile.role === 'patient' && supabase) {
+        if (!loadedProfile.full_name.trim()) {
+          isComplete = false;
+        } else if (!patientAgeRes.error) {
+          const age = patientAgeRes.data?.age;
+          isComplete = Boolean(typeof age === 'number' && Number.isFinite(age) && age >= 0);
+        }
+      }
+
+      return {
+        profile: loadedProfile,
+        consent: consentRes.record,
+        consentError: consentRes.error,
+        isComplete,
+      };
+    },
+    [fetchProfile, fetchConsent],
+  );
 
   useEffect(() => {
     if (!supabase) {
@@ -291,11 +304,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let mounted = true;
 
+    const hydrateForUser = async (targetUser: User) => {
+      if (loadedUserIdRef.current === targetUser.id || inFlightUserIdRef.current === targetUser.id) {
+        return;
+      }
+      inFlightUserIdRef.current = targetUser.id;
+      setIsConsentLoading(true);
+      setIsPatientProfileLoading(true);
+      try {
+        const res = await loadUserBootstrap(targetUser);
+        if (!mounted) return;
+        loadedUserIdRef.current = targetUser.id;
+        setProfile(res.profile);
+        setConsent(res.consent);
+        setConsentLoadError(res.consentError);
+        setIsProfileComplete(res.isComplete);
+        setIsConsentLoading(false);
+        setIsPatientProfileLoading(false);
+      } finally {
+        if (inFlightUserIdRef.current === targetUser.id) {
+          inFlightUserIdRef.current = null;
+        }
+      }
+    };
+
     void withTimeout(supabase.auth.getSession(), 10000)
       .then(async ({ data, error }) => {
         if (!mounted) return;
         if (error) {
           setSessionNotice(toPlainServiceError(error, 'auth'));
+          loadedUserIdRef.current = null;
           setSession(null);
           setProfile(null);
           setConsent(null);
@@ -308,22 +346,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(data.session ?? null);
         hadSessionRef.current = Boolean(data.session?.user);
         if (data.session?.user) {
-          setIsConsentLoading(true);
-          setIsPatientProfileLoading(true);
-          const [loaded, consentRes] = await Promise.all([
-            fetchProfile(data.session.user),
-            fetchConsent(data.session.user.id),
-          ]);
-          const complete = await fetchPatientProfileComplete(data.session.user.id, loaded);
-          if (mounted) {
-            setProfile(loaded);
-            setConsent(consentRes.record);
-            setConsentLoadError(consentRes.error);
-            setIsProfileComplete(complete);
-            setIsConsentLoading(false);
-            setIsPatientProfileLoading(false);
-          }
+          await hydrateForUser(data.session.user);
         } else {
+          loadedUserIdRef.current = null;
           setProfile(null);
           setConsent(null);
           setConsentLoadError(null);
@@ -336,6 +361,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err) => {
         if (!mounted) return;
         setSessionNotice(toPlainServiceError(err, 'database'));
+        loadedUserIdRef.current = null;
         setSession(null);
         setProfile(null);
         setConsent(null);
@@ -357,22 +383,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (nextSession?.user) {
         hadSessionRef.current = true;
         voluntarySignOutRef.current = false;
-        setIsConsentLoading(true);
-        setIsPatientProfileLoading(true);
-        void Promise.all([
-          fetchProfile(nextSession.user),
-          fetchConsent(nextSession.user.id),
-        ]).then(async ([loaded, consentRes]) => {
-          const complete = await fetchPatientProfileComplete(nextSession.user.id, loaded);
-          if (mounted) {
-            setProfile(loaded);
-            setConsent(consentRes.record);
-            setConsentLoadError(consentRes.error);
-            setIsProfileComplete(complete);
-            setIsConsentLoading(false);
-            setIsPatientProfileLoading(false);
-          }
-        });
+        // Never unmount the app or re-fetch profile/consent on TOKEN_REFRESHED
+        // or tab-refocus SIGNED_IN for the already-loaded user.
+        if (loadedUserIdRef.current === nextSession.user.id) {
+          return;
+        }
+        void hydrateForUser(nextSession.user);
       } else {
         if (
           event === 'SIGNED_OUT' &&
@@ -383,6 +399,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         hadSessionRef.current = false;
         voluntarySignOutRef.current = false;
+        loadedUserIdRef.current = null;
+        inFlightUserIdRef.current = null;
         setProfile(null);
         setConsent(null);
         setConsentLoadError(null);
@@ -396,7 +414,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [fetchProfile, fetchConsent, fetchPatientProfileComplete]);
+  }, [loadUserBootstrap]);
 
   const retryConsentCheck = useCallback(async () => {
     const activeUser = session?.user;
@@ -641,6 +659,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Clear local session state even if network is down
     } finally {
+      loadedUserIdRef.current = null;
+      inFlightUserIdRef.current = null;
       setSession(null);
       setProfile(null);
       setConsent(null);
@@ -659,6 +679,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore network errors while clearing expired local session
     } finally {
+      loadedUserIdRef.current = null;
+      inFlightUserIdRef.current = null;
       setSession(null);
       setProfile(null);
       setConsent(null);
@@ -667,7 +689,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const effectiveProfile = session?.user
+  const stableUserRef = useRef<User | null>(null);
+  const nextRawUser = session?.user ?? null;
+  if (
+    !nextRawUser ||
+    !stableUserRef.current ||
+    stableUserRef.current.id !== nextRawUser.id ||
+    stableUserRef.current.email !== nextRawUser.email
+  ) {
+    stableUserRef.current = nextRawUser;
+  }
+  const stableUser = stableUserRef.current;
+
+  const effectiveProfile = stableUser
     ? profile
     : isDoctorDemo
       ? DEMO_DOCTOR_PROFILE
@@ -677,11 +711,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       isConfigured: isSupabaseConfigured,
       isLoading,
-      isDoctorDemo: !session?.user && isDoctorDemo,
+      isDoctorDemo: !stableUser && isDoctorDemo,
       enterDoctorDemo,
       exitDoctorDemo,
       session,
-      user: session?.user ?? null,
+      user: stableUser,
       profile: effectiveProfile,
       role: effectiveProfile?.role ?? null,
       consent,
@@ -708,6 +742,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       enterDoctorDemo,
       exitDoctorDemo,
       session,
+      stableUser,
       effectiveProfile,
       consent,
       isConsentLoading,

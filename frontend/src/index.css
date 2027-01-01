@@ -732,11 +732,10 @@
   }
 }
 
-/* Soft depth app background: pale mint -> light teal -> soft blue with fixed blurred colour blobs */
+/* Soft depth app background: pale mint -> light teal -> soft blue with fixed colour blobs */
 .app-depth-shell {
   position: relative;
   background: linear-gradient(155deg, #f1f8f7 0%, #d9eef0 48%, #e6f0fa 100%);
-  background-attachment: fixed;
 }
 
 .app-depth-blobs {
@@ -745,39 +744,37 @@
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: strict;
 }
 
 .app-depth-blob-teal {
   position: absolute;
   top: -120px;
   left: -80px;
-  width: 520px;
-  height: 520px;
+  width: 560px;
+  height: 560px;
   border-radius: 9999px;
-  background: radial-gradient(circle, rgba(14, 124, 134, 0.22) 0%, rgba(14, 124, 134, 0) 70%);
-  filter: blur(72px);
+  background: radial-gradient(circle, rgba(14, 124, 134, 0.2) 0%, rgba(14, 124, 134, 0) 70%);
 }
 
 .app-depth-blob-seagreen {
   position: absolute;
   top: 28%;
   right: -120px;
-  width: 560px;
-  height: 560px;
+  width: 600px;
+  height: 600px;
   border-radius: 9999px;
-  background: radial-gradient(circle, rgba(46, 158, 131, 0.2) 0%, rgba(46, 158, 131, 0) 70%);
-  filter: blur(78px);
+  background: radial-gradient(circle, rgba(46, 158, 131, 0.18) 0%, rgba(46, 158, 131, 0) 70%);
 }
 
 .app-depth-blob-blue {
   position: absolute;
   bottom: -140px;
   left: 24%;
-  width: 540px;
-  height: 540px;
+  width: 580px;
+  height: 580px;
   border-radius: 9999px;
-  background: radial-gradient(circle, rgba(59, 130, 196, 0.2) 0%, rgba(59, 130, 196, 0) 70%);
-  filter: blur(82px);
+  background: radial-gradient(circle, rgba(59, 130, 196, 0.18) 0%, rgba(59, 130, 196, 0) 70%);
 }
 
 /* Floating frosted glass cards, panels, and tiles (solid white fallback when unsupported or reduced-transparency) */
@@ -858,18 +855,23 @@
 
   .glass-card,
   .app-depth-shell main section.bg-card,
+  .app-depth-shell main form.bg-card {
+    background-color: rgba(255, 255, 255, 0.72);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    backdrop-filter: blur(18px) saturate(1.3);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+  }
+
+  /* Lighter translucent surface for nested cards/list items to avoid stacking dozens of GPU blur passes */
   .app-depth-shell main article.bg-card,
-  .app-depth-shell main form.bg-card,
   .app-depth-shell main div.rounded-\[28px\].bg-card,
   .app-depth-shell main div.rounded-\[24px\].bg-card,
   .app-depth-shell main li.rounded-\[28px\].bg-card,
   .app-depth-shell main a.rounded-\[28px\].bg-card,
   .app-depth-shell main a.rounded-\[24px\].bg-card,
   .app-depth-shell main a.rounded-\[22px\].bg-card {
-    background-color: rgba(255, 255, 255, 0.72);
-    -webkit-backdrop-filter: blur(18px) saturate(1.3);
-    backdrop-filter: blur(18px) saturate(1.3);
-    border: 1px solid rgba(255, 255, 255, 0.6);
+    background-color: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(216, 231, 230, 0.85);
   }
 
   @media (min-width: 768px) {

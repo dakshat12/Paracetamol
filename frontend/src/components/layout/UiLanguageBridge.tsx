@@ -88,11 +88,17 @@ function walkAndTranslate(root: Node, language: string) {
   }
 }
 
+let hasTranslatedNonEnglish = false;
+
 /**
  * Instant, zero-reload reactive translation bridge backed exclusively by the
  * pre-written Hindi and Marathi dictionaries in frontend/src/i18n/.
  * Preserves original English text so switching EN <-> HI <-> MR updates the
  * entire active page immediately without reloading.
+ *
+ * Performance: when the app is in English and has not been translated away from
+ * English, skip DOM walking and MutationObserver completely so typing and list
+ * renders incur zero observer overhead.
  */
 export function UiLanguageBridge() {
   const { language } = useAppSettings();
@@ -100,6 +106,15 @@ export function UiLanguageBridge() {
   useEffect(() => {
     const root = document.getElementById('root');
     if (!root) return;
+
+    const needsTranslation = language === 'hi' || language === 'mr';
+    if (!needsTranslation && !hasTranslatedNonEnglish) {
+      return;
+    }
+
+    if (needsTranslation) {
+      hasTranslatedNonEnglish = true;
+    }
 
     let isApplying = false;
 
@@ -115,6 +130,12 @@ export function UiLanguageBridge() {
 
     apply(root);
 
+    // After restoring English, no ongoing MutationObserver is needed
+    if (!needsTranslation) {
+      hasTranslatedNonEnglish = false;
+      return;
+    }
+
     const observer = new MutationObserver((mutations) => {
       if (isApplying) return;
       isApplying = true;
@@ -124,7 +145,7 @@ export function UiLanguageBridge() {
             const textNode = m.target as Text;
             // React updated a dynamic text node with fresh English content -> refresh source cache
             const fresh = textNode.nodeValue ?? '';
-            if (language === 'en' || !/[\u0900-\u097F]/.test(fresh)) {
+            if (!/[\u0900-\u097F]/.test(fresh)) {
               originalTextMap.set(textNode, fresh);
             }
             processTextNode(textNode, language);
@@ -132,7 +153,7 @@ export function UiLanguageBridge() {
             const el = m.target as Element;
             const attr = m.attributeName as (typeof TRANSLATABLE_ATTRS)[number];
             const fresh = el.getAttribute(attr);
-            if (fresh !== null && (language === 'en' || !/[\u0900-\u097F]/.test(fresh))) {
+            if (fresh !== null && !/[\u0900-\u097F]/.test(fresh)) {
               const stored = originalAttrMap.get(el) ?? {};
               stored[attr] = fresh;
               originalAttrMap.set(el, stored);

@@ -281,8 +281,24 @@ export async function lookupMedicineIngredient(
   allowAiFallback = false,
 ): Promise<MedicineLookupPreview> {
   const trimmed = medicineName.trim();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      inputName: trimmed,
+      ingredient: null,
+      ingredients: [],
+      known: false,
+      checkStatus: 'not_checked',
+      statusMessage: "We couldn't check this medicine while offline.",
+      dataSource: '',
+      lastUpdated: '',
+      suggestions: [],
+      backendReachable: false,
+    };
+  }
+
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+  let shouldFallbackToCheck = false;
 
   try {
     const response = await fetch(`${API_BASE_URL}/resolve-medicine`, {
@@ -325,10 +341,41 @@ export async function lookupMedicineIngredient(
         backendReachable: true,
       };
     }
+
+    if (response.status === 404 || response.status === 405) {
+      shouldFallbackToCheck = true;
+    }
   } catch {
-    // Fall back below
+    // Backend unreachable or timed out — return immediately instead of waiting a second timeout
+    return {
+      inputName: trimmed,
+      ingredient: null,
+      ingredients: [],
+      known: false,
+      checkStatus: 'not_checked',
+      statusMessage: "We couldn't check this medicine right now. Please ask your doctor or pharmacist.",
+      dataSource: '',
+      lastUpdated: '',
+      suggestions: [],
+      backendReachable: false,
+    };
   } finally {
     window.clearTimeout(timeoutId);
+  }
+
+  if (!shouldFallbackToCheck) {
+    return {
+      inputName: trimmed,
+      ingredient: null,
+      ingredients: [],
+      known: false,
+      checkStatus: 'not_checked',
+      statusMessage: "We couldn't check this medicine right now. Please ask your doctor or pharmacist.",
+      dataSource: '',
+      lastUpdated: '',
+      suggestions: [],
+      backendReachable: false,
+    };
   }
 
   const result = await checkMedicinesSafety([trimmed], []);

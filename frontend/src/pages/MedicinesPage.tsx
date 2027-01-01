@@ -1,14 +1,20 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Clock, HelpCircle, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useAppSettings } from '../context/AppSettingsContext';
 import { useDemoFamily } from '../context/DemoFamilyContext';
 import { useSafetyCheck } from '../context/SafetyCheckContext';
+import { getTranslation } from '../i18n';
 import { AboutMedicineCard } from '../components/medicines/AboutMedicineCard';
 import { PersonChooser } from '../components/layout/PersonChooser';
 import { PageHeaderBand, type HeaderSummaryItem } from '../components/layout/PageHeaderBand';
 import { LowStockContextCard, SafetyContextCard } from '../components/layout/ContextCards';
-import { getStockStatus, loadDemoInventory } from '../lib/inventoryStore';
+import {
+  getStockStatus,
+  INVENTORY_UPDATED_EVENT,
+  loadDemoInventory,
+} from '../lib/inventoryStore';
 import {
   lookupMedicineIngredient,
   type MedicineLookupPreview,
@@ -31,21 +37,52 @@ import {
 
 export function MedicinesPage() {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const { language } = useAppSettings();
+  const t = getTranslation(language);
   const {
     isSignedInMode,
     activeProfile,
     addMedicineToActiveProfile,
+    updateMedicineScheduleInActiveProfile,
     removeMedicineFromActiveProfile,
-    updateActiveProfile,
   } = useDemoFamily();
   const { result: safetyResult } = useSafetyCheck();
 
+  const [signedInLowStockCount, setSignedInLowStockCount] = useState(0);
+  const [demoStockTick, setDemoStockTick] = useState(0);
+
+  useEffect(() => {
+    const refreshStock = () => {
+      if (!isSignedInMode) {
+        setDemoStockTick((n) => n + 1);
+        return;
+      }
+      if (!userId || !supabase) return;
+      void supabase
+        .from('medicine_inventory')
+        .select('quantity_on_hand, refill_threshold')
+        .eq('patient_user_id', userId)
+        .then(({ data }) => {
+          if (!Array.isArray(data)) return;
+          const count = data.filter(
+            (row) => Number(row.quantity_on_hand) <= Number(row.refill_threshold),
+          ).length;
+          setSignedInLowStockCount(count);
+        });
+    };
+
+    refreshStock();
+    window.addEventListener(INVENTORY_UPDATED_EVENT, refreshStock);
+    return () => window.removeEventListener(INVENTORY_UPDATED_EVENT, refreshStock);
+  }, [isSignedInMode, userId]);
+
   const lowStockCount = useMemo(() => {
-    if (isSignedInMode) return 0;
+    if (isSignedInMode) return signedInLowStockCount;
     return loadDemoInventory()
       .filter((item) => item.profileId === activeProfile.id)
       .filter((item) => getStockStatus(item) !== 'ok').length;
-  }, [activeProfile.id, isSignedInMode]);
+  }, [activeProfile.id, isSignedInMode, signedInLowStockCount, demoStockTick]);
 
   const warningCount = (safetyResult?.reasons ?? []).filter(
     (r) => r.severity === 'red' || r.severity === 'yellow',
@@ -226,25 +263,7 @@ export function MedicinesPage() {
       note: formatMedicineLineText(editNote),
     });
 
-    const nextMedicines = activeProfile.medicines.map((m) =>
-      m.id === medId ? { ...m, scheduleNote: nextScheduleNote } : m,
-    );
-    const nextCurrentLines = nextMedicines.map((m) =>
-      m.scheduleNote ? `${m.name} — ${m.scheduleNote}` : m.name,
-    );
-
-    updateActiveProfile({
-      medicines: nextMedicines,
-      currentMedicines: nextCurrentLines,
-    });
-
-    if (isSignedInMode && user && supabase && !medId.startsWith('temp-')) {
-      void supabase
-        .from('medicines')
-        .update({ schedule_note: nextScheduleNote })
-        .eq('id', medId)
-        .eq('patient_user_id', user.id);
-    }
+    updateMedicineScheduleInActiveProfile(medId, nextScheduleNote);
 
     setEditingMedId(null);
     setSavedNotice('Updated medicine schedule.');
@@ -294,6 +313,10 @@ export function MedicinesPage() {
             A child cannot add or edit medicines on this profile. Switch to a parent profile to
             manage medicines.
           </p>
+        </section>
+      ) : activeProfile.isReadOnlyShared ? (
+        <section className="rounded-[28px] border border-border-subtle bg-subtle p-6">
+          <h2 className="type-heading text-ink">{t.emergency.readOnlySharedNotice}</h2>
         </section>
       ) : (
         <section

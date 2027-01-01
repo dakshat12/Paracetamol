@@ -15,7 +15,11 @@ import {
   computeStreaks,
   filterLogsByRange,
 } from '../lib/historyStats';
-import { getStockStatus, loadDemoInventory } from '../lib/inventoryStore';
+import {
+  getStockStatus,
+  INVENTORY_UPDATED_EVENT,
+  loadDemoInventory,
+} from '../lib/inventoryStore';
 import { supabase } from '../lib/supabase';
 import {
   isSessionExpiredError,
@@ -63,6 +67,7 @@ interface UndoSnapshot {
 
 export function HomePage() {
   const { user, profile, handleSessionExpired } = useAuth();
+  const userId = user?.id ?? null;
   const { language, announce } = useAppSettings();
   const { profiles, activeProfile, isSignedInMode } = useDemoFamily();
   const {
@@ -118,9 +123,16 @@ export function HomePage() {
   const [stockLoading, setStockLoading] = useState(false);
 
   const [dbFamilyMissed, setDbFamilyMissed] = useState<HomeCaregiverMissedItem[]>([]);
+  const [inventoryRefreshTick, setInventoryRefreshTick] = useState(0);
 
   useEffect(() => {
-    if (!isSignedInMode || !user || !supabase) {
+    const onInvUpdated = () => setInventoryRefreshTick((n) => n + 1);
+    window.addEventListener(INVENTORY_UPDATED_EVENT, onInvUpdated);
+    return () => window.removeEventListener(INVENTORY_UPDATED_EVENT, onInvUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!isSignedInMode || !userId || !supabase) {
       setUpcomingAppt(null);
       setApptLoading(false);
       setApptError(null);
@@ -141,7 +153,7 @@ export function HomePage() {
         db
           .from('appointments')
           .select('id, doctor_user_id, visit_type, slot_start, slot_end, status, jitsi_meeting_url')
-          .eq('patient_user_id', user.id)
+          .eq('patient_user_id', userId)
           .in('status', ['pending', 'accepted', 'reschedule_suggested'])
           .gte('slot_end', new Date().toISOString())
           .order('slot_start', { ascending: true })
@@ -150,12 +162,12 @@ export function HomePage() {
         db
           .from('medicine_inventory')
           .select('id, medicine_name, unit_label, quantity_on_hand, refill_threshold')
-          .eq('patient_user_id', user.id)
+          .eq('patient_user_id', userId)
           .order('medicine_name', { ascending: true }),
         db
           .from('family_alerts')
           .select('id, patient_user_id, title, detail')
-          .neq('patient_user_id', user.id)
+          .neq('patient_user_id', userId)
           .eq('is_resolved', false)
           .order('created_at', { ascending: false })
           .limit(4),
@@ -247,7 +259,7 @@ export function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, [isSignedInMode, user, handleSessionExpired]);
+  }, [isSignedInMode, userId, handleSessionExpired, inventoryRefreshTick]);
 
   const todayStates = useMemo(
     () => getTodayStatesForProfile(activeProfile.id),

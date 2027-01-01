@@ -161,6 +161,7 @@ const DoseLogContext = createContext<DoseLogContextValue | null>(null);
 export function DoseLogProvider({ children }: { children: ReactNode }) {
   const { announce } = useAppSettings();
   const { user, handleSessionExpired } = useAuth();
+  const userId = user?.id ?? null;
   const { isSignedInMode, activeProfile } = useDemoFamily();
   const todayDateKey = useMemo(() => getDateKeyOffset(0), []);
 
@@ -182,7 +183,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
   const [dbLogs, setDbLogs] = useState<DoseLogEntry[]>([]);
 
   useEffect(() => {
-    if (!isSignedInMode || !user || !supabase) {
+    if (!isSignedInMode || !userId || !supabase) {
       setDbLogs([]);
       return;
     }
@@ -194,7 +195,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
       supabase
         .from('dose_logs')
         .select('dose_id, patient_user_id, medicine_name, date_key, status, display_time, logged_at')
-        .eq('patient_user_id', user.id)
+        .eq('patient_user_id', userId)
         .gte('date_key', oneYearAgo)
         .order('date_key', { ascending: true }),
       12000,
@@ -225,7 +226,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [isSignedInMode, user, handleSessionExpired]);
+  }, [isSignedInMode, userId, handleSessionExpired]);
 
   const [demoMinutes, setDemoMinutes] = useState<number>(() => {
     try {

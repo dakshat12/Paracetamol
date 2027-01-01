@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -60,6 +61,8 @@ export function SafetyCheckProvider({ children }: { children: ReactNode }) {
   const allergiesKey = activeProfile.allergies.join('|');
   const conditionsKey = activeProfile.conditions.join('|');
   const patientContextKey = `${activeProfile.age}|${activeProfile.kidneyNotes}|${activeProfile.liverNotes}|${conditionsKey}`;
+  const medNamesRef = useRef<string[]>([]);
+  medNamesRef.current = activeProfile.medicines.map((m) => m.name);
 
   const runCheck = useCallback(
     async (signal?: AbortSignal) => {
@@ -97,8 +100,7 @@ export function SafetyCheckProvider({ children }: { children: ReactNode }) {
     void runCheck(controller.signal);
 
     const handleOffline = () => {
-      const medNames = activeProfile.medicines.map((m) => m.name);
-      setResult(buildOfflineGreySafetyResult(medNames));
+      setResult(buildOfflineGreySafetyResult(medNamesRef.current));
       setIsLoading(false);
     };
     const handleOnline = () => {
@@ -112,7 +114,7 @@ export function SafetyCheckProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
-  }, [runCheck, activeProfile.medicines]);
+  }, [runCheck]);
 
   const refreshCheck = useCallback(async () => {
     await runCheck();

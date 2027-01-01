@@ -36,6 +36,7 @@ const UNIT_OPTIONS = ['tablets', 'capsules', 'ml', 'puffs', 'sachets', 'drops'];
 export function InventoryPage() {
   const { isSignedInMode, activeProfile } = useDemoFamily();
   const { user, handleSessionExpired } = useAuth();
+  const userId = user?.id ?? null;
   const { announce } = useAppSettings();
 
   const [demoItems, setDemoItems] = useState<InventoryItem[]>(() => loadDemoInventory());
@@ -56,7 +57,7 @@ export function InventoryPage() {
   const [notes, setNotes] = useState('');
 
   const loadSignedInInventory = useCallback(async () => {
-    if (!isSignedInMode || !supabase || !user) return;
+    if (!isSignedInMode || !supabase || !userId) return;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -66,7 +67,7 @@ export function InventoryPage() {
           .select(
             'id, medicine_name, unit_label, quantity_on_hand, daily_usage, refill_threshold, notes, updated_at',
           )
-          .eq('patient_user_id', user.id)
+          .eq('patient_user_id', userId)
           .order('medicine_name', { ascending: true }),
         12000,
       );
@@ -80,7 +81,7 @@ export function InventoryPage() {
       setSignedInItems(
         (data ?? []).map((row) => ({
           id: String(row.id),
-          profileId: user.id,
+          profileId: userId,
           medicineName: String(row.medicine_name),
           unitLabel: String(row.unit_label || 'tablets'),
           quantityOnHand: Number(row.quantity_on_hand),
@@ -95,7 +96,7 @@ export function InventoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [isSignedInMode, user, handleSessionExpired]);
+  }, [isSignedInMode, userId, handleSessionExpired]);
 
   useEffect(() => {
     void loadSignedInInventory();
@@ -204,6 +205,7 @@ export function InventoryPage() {
     setNotes('');
     setStatusMsg(`Saved ${cleanedName} to medicine inventory.`);
     announce(`Saved ${cleanedName} to inventory.`);
+    window.dispatchEvent(new CustomEvent(INVENTORY_UPDATED_EVENT));
   };
 
   const handleSetStock = async (item: InventoryItem, rawQty: number) => {
@@ -254,6 +256,7 @@ export function InventoryPage() {
     setEditingStockId(null);
     setEditingStockValue('');
     announce(`${item.medicineName} count updated to ${nextQty} ${item.unitLabel}.`);
+    window.dispatchEvent(new CustomEvent(INVENTORY_UPDATED_EVENT));
   };
 
   const handleAdjustStock = async (item: InventoryItem, delta: number) => {
@@ -293,6 +296,7 @@ export function InventoryPage() {
 
     setStatusMsg('Removed item from inventory.');
     announce('Removed medicine from inventory.');
+    window.dispatchEvent(new CustomEvent(INVENTORY_UPDATED_EVENT));
   };
 
   const handleShareLowStockAlert = async (item: InventoryItem) => {
