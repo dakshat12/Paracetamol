@@ -4,6 +4,7 @@ import {
   buildReminderId,
   getDueReminders,
   markRemindersFired,
+  MISSED_WINDOW_MS,
   pruneFiredReminders,
   readFiredReminders,
   SNOOZE_DELAY_MS,
@@ -248,4 +249,89 @@ test('catch-up window fires reminders missed within 10 min and skips anything ol
     nowMs: doseMs + 11 * 60_000,
   });
   assert.equal(tooOld.length, 0);
+});
+
+test('does not fire dose or snooze reminders for missed doses', () => {
+  const scheduledAtMs = Date.UTC(2026, 11, 25, 8, 0, 0);
+
+  // Explicit missed status never fires
+  const explicitMissed = getDueReminders({
+    doses: [
+      /** @type {ScheduledDoseInput} */ ({
+        id: 'aaji-am-1',
+        profileId: 'aaji',
+        medicineName: 'Amlodipine 5 mg',
+        timeLabel: '8:00 AM',
+        scheduledAtMs,
+        status: 'missed',
+      }),
+    ],
+    appointments: [],
+    role: 'patient',
+    settings: DEFAULT_SETTINGS,
+    nowMs: scheduledAtMs + 2 * 60_000,
+  });
+  assert.equal(explicitMissed.length, 0);
+
+  // Pending dose at or past +120 min does not fire even with a wide catch-up window
+  const pastWindowPending = getDueReminders({
+    doses: [
+      /** @type {ScheduledDoseInput} */ ({
+        id: 'aaji-am-2',
+        profileId: 'aaji',
+        medicineName: 'Amlodipine 5 mg',
+        timeLabel: '8:00 AM',
+        scheduledAtMs,
+        status: 'pending',
+      }),
+    ],
+    appointments: [],
+    role: 'patient',
+    settings: DEFAULT_SETTINGS,
+    nowMs: scheduledAtMs + MISSED_WINDOW_MS,
+    catchUpWindowMs: 180 * 60_000,
+  });
+  assert.equal(pastWindowPending.length, 0);
+
+  // Snoozed dose whose snooze target reaches or exceeds +120 min does not fire
+  const snoozedPastWindow = getDueReminders({
+    doses: [
+      /** @type {ScheduledDoseInput} */ ({
+        id: 'aaji-am-3',
+        profileId: 'aaji',
+        medicineName: 'Dolo 650',
+        timeLabel: '8:00 AM',
+        scheduledAtMs,
+        status: 'snoozed',
+        snoozedAtMs: scheduledAtMs + 110 * 60_000,
+      }),
+    ],
+    appointments: [],
+    role: 'patient',
+    settings: DEFAULT_SETTINGS,
+    nowMs: scheduledAtMs + 125 * 60_000,
+  });
+  assert.equal(snoozedPastWindow.length, 0);
+
+  // Snoozed dose firing at +110 min (still inside 2-hour window) omits snooze action
+  const snoozedNearCutoff = getDueReminders({
+    doses: [
+      /** @type {ScheduledDoseInput} */ ({
+        id: 'aaji-am-4',
+        profileId: 'aaji',
+        medicineName: 'Dolo 650',
+        timeLabel: '8:00 AM',
+        scheduledAtMs,
+        status: 'snoozed',
+        snoozedAtMs: scheduledAtMs + 95 * 60_000,
+      }),
+    ],
+    appointments: [],
+    role: 'patient',
+    settings: DEFAULT_SETTINGS,
+    nowMs: scheduledAtMs + 110 * 60_000,
+  });
+  assert.equal(snoozedNearCutoff.length, 1);
+  assert.equal(snoozedNearCutoff[0].type, 'dose_snooze');
+  assert.deepEqual(snoozedNearCutoff[0].actions, ['take']);
 });

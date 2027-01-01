@@ -23,6 +23,9 @@ export interface SafetyReason {
   source_link: string;
   verified: boolean;
   is_example?: boolean;
+  severity_level?: string;
+  data_source?: string;
+  last_updated?: string;
 }
 
 export interface FoodAlcoholCaution {
@@ -57,11 +60,18 @@ export interface PatientCheckContext {
   alcohol_use?: boolean | null;
 }
 
+export type MedicineCheckStatus = 'checked' | 'partly_checked' | 'not_checked';
+
 export interface ResolvedMedicine {
   input_name: string;
   ingredient: string | null;
   known: boolean;
   confirmed: boolean;
+  ingredients?: string[];
+  check_status?: MedicineCheckStatus;
+  status_message?: string;
+  data_source?: string;
+  last_updated?: string;
 }
 
 export interface SafetyCheckResponse {
@@ -71,6 +81,10 @@ export interface SafetyCheckResponse {
   resolved_medicines: ResolvedMedicine[];
   food_alcohol_cautions: FoodAlcoholCaution[];
   generic_alternatives: GenericAlternativeNote[];
+  checked_count?: number;
+  partly_checked_count?: number;
+  not_checked_count?: number;
+  coverage_summary?: string;
   backendReachable: boolean;
 }
 
@@ -241,24 +255,98 @@ export async function checkMedicinesSafety(
   }
 }
 
+export interface MedicineSuggestion {
+  display_name: string;
+  ingredients: string[];
+  match_score: number;
+  data_source: string;
+  ai_suggested: boolean;
+}
+
 export interface MedicineLookupPreview {
   inputName: string;
   ingredient: string | null;
+  ingredients: string[];
   known: boolean;
+  checkStatus: MedicineCheckStatus;
+  statusMessage: string;
+  dataSource: string;
+  lastUpdated: string;
+  suggestions: MedicineSuggestion[];
   backendReachable: boolean;
 }
 
 export async function lookupMedicineIngredient(
   medicineName: string,
+  allowAiFallback = false,
 ): Promise<MedicineLookupPreview> {
   const trimmed = medicineName.trim();
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/resolve-medicine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: trimmed,
+        allow_ai_fallback: allowAiFallback,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.ok) {
+      const data = (await response.json()) as {
+        input_name?: string;
+        known?: boolean;
+        ingredient?: string | null;
+        ingredients?: string[];
+        check_status?: MedicineCheckStatus;
+        status_message?: string;
+        data_source?: string;
+        last_updated?: string;
+        suggestions?: MedicineSuggestion[];
+      };
+      const ings = Array.isArray(data.ingredients) ? data.ingredients : [];
+      return {
+        inputName: data.input_name || trimmed,
+        ingredient: data.ingredient ?? (ings.length > 0 ? ings.join(' + ') : null),
+        ingredients: ings,
+        known: Boolean(data.known),
+        checkStatus: data.check_status || (data.known ? 'checked' : 'not_checked'),
+        statusMessage:
+          data.status_message ||
+          (data.known
+            ? 'Checked against our interaction database.'
+            : "We couldn't check this medicine. Please ask your doctor or pharmacist."),
+        dataSource: data.data_source || '',
+        lastUpdated: data.last_updated || '',
+        suggestions: Array.isArray(data.suggestions) ? data.suggestions : [],
+        backendReachable: true,
+      };
+    }
+  } catch {
+    // Fall back below
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
   const result = await checkMedicinesSafety([trimmed], []);
   const first = result.resolved_medicines[0];
+  const ings = first?.ingredients ?? (first?.ingredient ? [first.ingredient] : []);
 
   return {
     inputName: trimmed,
     ingredient: first?.ingredient ?? null,
+    ingredients: ings,
     known: Boolean(first?.known),
+    checkStatus: first?.check_status ?? (first?.known ? 'checked' : 'not_checked'),
+    statusMessage:
+      first?.status_message ||
+      "We couldn't check this medicine. Please ask your doctor or pharmacist.",
+    dataSource: first?.data_source || '',
+    lastUpdated: first?.last_updated || '',
+    suggestions: [],
     backendReachable: result.backendReachable,
   };
 }
@@ -307,10 +395,14 @@ export interface PrescriptionFollowUp {
   follow_up_instructions: ScannedField;
 }
 
+export type ScanErrorKind = 'auth' | 'rate_limit' | 'backend_waking' | 'file' | 'read_failed';
+
 export interface ScanPrescriptionResponse {
   ok: boolean;
   error: string | null;
+  errorKind?: ScanErrorKind;
   low_confidence_threshold: number;
+  patient_name: string | null;
   items: ScannedMedicineItem[];
   doctor_details: PrescriptionDoctorDetails;
   follow_up: PrescriptionFollowUp;
@@ -319,6 +411,10 @@ export interface ScanPrescriptionResponse {
   review_reasons: string[];
   source_type: 'image' | 'pdf' | 'text';
   note: string;
+}
+
+export interface ScanRequestOptions {
+  accessToken?: string | null;
 }
 
 function emptyScannedField(): ScannedField {
@@ -346,11 +442,14 @@ function buildScanErrorResponse(
   error: string,
   sourceType: 'image' | 'pdf' | 'text' = 'image',
   lowConfidenceThreshold = 0.75,
+  errorKind: ScanErrorKind = 'read_failed',
 ): ScanPrescriptionResponse {
   return {
     ok: false,
     error,
+    errorKind,
     low_confidence_threshold: lowConfidenceThreshold,
+    patient_name: null,
     items: [],
     doctor_details: emptyDoctorDetails(sourceType),
     follow_up: emptyFollowUp(),
@@ -418,10 +517,16 @@ function normalizeScanResponse(
     follow_up_instructions: rawFollowUp?.follow_up_instructions ?? emptyScannedField(),
   };
 
+  const patientName =
+    typeof raw.patient_name === 'string' && raw.patient_name.trim()
+      ? raw.patient_name.trim()
+      : null;
+
   return {
     ok: true,
     error: null,
     low_confidence_threshold: raw.low_confidence_threshold ?? 0.75,
+    patient_name: patientName,
     items: normalizedItems,
     doctor_details: doctorDetails,
     follow_up: followUp,
@@ -433,40 +538,101 @@ function normalizeScanResponse(
   };
 }
 
-export async function scanPrescriptionFile(file: File): Promise<ScanPrescriptionResponse> {
+async function readErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === 'string' && body.detail.trim()) {
+      return body.detail.trim();
+    }
+  } catch {
+    // Non-JSON error body
+  }
+  return null;
+}
+
+async function buildHttpScanError(
+  response: Response,
+  sourceType: 'image' | 'pdf' | 'text',
+): Promise<ScanPrescriptionResponse> {
+  const detail = await readErrorDetail(response);
+
+  if (response.status === 401 || response.status === 403) {
+    return buildScanErrorResponse(
+      detail || 'You are not signed in or your session expired. Please sign in again to scan.',
+      sourceType,
+      0.75,
+      'auth',
+    );
+  }
+
+  if (response.status === 429) {
+    return buildScanErrorResponse(
+      detail || 'Too many prescription scans right now. Please wait a minute and try again.',
+      sourceType,
+      0.75,
+      'rate_limit',
+    );
+  }
+
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    return buildScanErrorResponse(
+      'The scan service is waking up. Please wait a few seconds and try again, or type the medicine.',
+      sourceType,
+      0.75,
+      'backend_waking',
+    );
+  }
+
+  if (
+    response.status === 400 ||
+    response.status === 413 ||
+    response.status === 415 ||
+    response.status === 422
+  ) {
+    return buildScanErrorResponse(
+      detail ||
+        (sourceType === 'text'
+          ? 'There was a problem with the pasted text. Please check it and try again.'
+          : 'There was a problem with this file. Upload a clear JPG, PNG, WebP, or PDF under 5 MB.'),
+      sourceType,
+      0.75,
+      'file',
+    );
+  }
+
+  return buildScanErrorResponse(detail || SCAN_FAILURE_MESSAGE, sourceType, 0.75, 'read_failed');
+}
+
+export async function scanPrescriptionFile(
+  file: File,
+  options?: ScanRequestOptions,
+): Promise<ScanPrescriptionResponse> {
   const sourceType: 'image' | 'pdf' = file.type === 'application/pdf' ? 'pdf' : 'image';
   const formData = new FormData();
   formData.append('file', file);
+
+  const headers: Record<string, string> = {};
+  if (options?.accessToken) {
+    headers.Authorization = `Bearer ${options.accessToken}`;
+  }
 
   const controller = new AbortController();
   let timedOut = false;
   const timeoutId = window.setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 35000);
+  }, 60000);
 
   try {
     const response = await fetch(`${API_BASE_URL}/scan-prescription`, {
       method: 'POST',
+      headers,
       body: formData,
       signal: controller.signal,
     });
 
-    if (response.status === 400 || response.status === 413 || response.status === 429) {
-      let detail = SCAN_FAILURE_MESSAGE;
-      try {
-        const body = (await response.json()) as { detail?: string };
-        if (typeof body.detail === 'string' && body.detail.trim()) {
-          detail = body.detail.trim();
-        }
-      } catch {
-        // Keep fallback
-      }
-      return buildScanErrorResponse(detail, sourceType);
-    }
-
     if (!response.ok) {
-      return buildScanErrorResponse(SCAN_FAILURE_MESSAGE, sourceType);
+      return await buildHttpScanError(response, sourceType);
     }
 
     const data = (await response.json()) as Partial<ScanPrescriptionResponse>;
@@ -474,25 +640,42 @@ export async function scanPrescriptionFile(file: File): Promise<ScanPrescription
   } catch {
     return buildScanErrorResponse(
       timedOut
-        ? 'The connection is slow and the scan timed out. Please try again or type the medicine.'
-        : SCAN_FAILURE_MESSAGE,
+        ? 'The scan service is waking up or the connection is slow. Please wait a few seconds and try again, or type the medicine.'
+        : 'The scan service is waking up or unreachable right now. Please wait a few seconds and try again, or type the medicine.',
       sourceType,
+      0.75,
+      'backend_waking',
     );
   } finally {
     window.clearTimeout(timeoutId);
   }
 }
 
-export async function scanPrescriptionText(rawText: string): Promise<ScanPrescriptionResponse> {
+export async function scanPrescriptionText(
+  rawText: string,
+  options?: ScanRequestOptions,
+): Promise<ScanPrescriptionResponse> {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return buildScanErrorResponse('Please paste prescription text before reading.', 'text');
+    return buildScanErrorResponse(
+      'Please paste prescription text before reading.',
+      'text',
+      0.75,
+      'file',
+    );
   }
   if (trimmed.length > SCAN_MAX_PASTED_TEXT_CHARS) {
     return buildScanErrorResponse(
       `Pasted text is too long. Please keep it under ${SCAN_MAX_PASTED_TEXT_CHARS} characters.`,
       'text',
+      0.75,
+      'file',
     );
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.accessToken) {
+    headers.Authorization = `Bearer ${options.accessToken}`;
   }
 
   const controller = new AbortController();
@@ -500,31 +683,18 @@ export async function scanPrescriptionText(rawText: string): Promise<ScanPrescri
   const timeoutId = window.setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 30000);
+  }, 45000);
 
   try {
     const response = await fetch(`${API_BASE_URL}/scan-prescription/text`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ text: trimmed }),
       signal: controller.signal,
     });
 
-    if (response.status === 400 || response.status === 413 || response.status === 429) {
-      let detail = SCAN_FAILURE_MESSAGE;
-      try {
-        const body = (await response.json()) as { detail?: string };
-        if (typeof body.detail === 'string' && body.detail.trim()) {
-          detail = body.detail.trim();
-        }
-      } catch {
-        // Keep fallback
-      }
-      return buildScanErrorResponse(detail, 'text');
-    }
-
     if (!response.ok) {
-      return buildScanErrorResponse(SCAN_FAILURE_MESSAGE, 'text');
+      return await buildHttpScanError(response, 'text');
     }
 
     const data = (await response.json()) as Partial<ScanPrescriptionResponse>;
@@ -532,9 +702,11 @@ export async function scanPrescriptionText(rawText: string): Promise<ScanPrescri
   } catch {
     return buildScanErrorResponse(
       timedOut
-        ? 'The connection is slow and reading timed out. Please try again or type the medicine.'
-        : SCAN_FAILURE_MESSAGE,
+        ? 'The scan service is waking up or the connection is slow. Please wait a few seconds and try again, or type the medicine.'
+        : 'The scan service is waking up or unreachable right now. Please wait a few seconds and try again, or type the medicine.',
       'text',
+      0.75,
+      'backend_waking',
     );
   } finally {
     window.clearTimeout(timeoutId);

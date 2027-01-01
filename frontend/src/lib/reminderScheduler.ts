@@ -60,8 +60,18 @@ export const REMINDER_FIRED_STORAGE_KEY = 'paracetamol.reminders.fired.v1';
 export const REMINDER_SETTINGS_EVENT = 'paracetamol-reminders-settings-changed';
 
 export const SNOOZE_DELAY_MS = 15 * 60 * 1000;
+export const MISSED_WINDOW_MS = 120 * 60 * 1000;
 export const DEFAULT_CATCH_UP_WINDOW_MS = 10 * 60 * 1000;
 export const FIRED_PRUNE_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+
+export function isDoseMissedAt(
+  dose: Pick<ScheduledDoseInput, 'status' | 'scheduledAtMs'>,
+  nowMs: number,
+): boolean {
+  if (dose.status === 'taken' || dose.status === 'skipped') return false;
+  if (dose.status === 'missed') return true;
+  return nowMs >= dose.scheduledAtMs + MISSED_WINDOW_MS;
+}
 
 export function buildReminderId(
   type: ReminderType,
@@ -173,6 +183,14 @@ export function getDueReminders(params: {
 
   if (role === 'patient') {
     for (const dose of doses) {
+      // Never fire dose or snooze reminders for missed doses
+      if (isDoseMissedAt(dose, nowMs)) {
+        continue;
+      }
+
+      const canSnoozeFromNow = nowMs + SNOOZE_DELAY_MS < dose.scheduledAtMs + MISSED_WINDOW_MS;
+      const doseActions: ReminderAction[] = canSnoozeFromNow ? ['take', 'snooze'] : ['take'];
+
       // (a) Dose due at scheduled time if still pending
       if (dose.status === 'pending' && isWithinDueWindow(dose.scheduledAtMs, nowMs, catchUpWindowMs)) {
         const id = buildReminderId('dose_due', dose.id, dose.scheduledAtMs);
@@ -189,18 +207,21 @@ export function getDueReminders(params: {
               ? `Scheduled for ${dose.timeLabel}. Open Paracetamol to log your dose.`
               : 'Open Paracetamol to check your scheduled medicine.',
             doseId: dose.id,
-            actions: ['take', 'snooze'],
+            actions: doseActions,
           });
         }
       }
 
-      // (b) Snoozed dose: 15 minutes after snooze if still not taken
+      // (b) Snoozed dose: 15 minutes after snooze if still not taken and within 2-hour window
       if (
         dose.status === 'snoozed' &&
         typeof dose.snoozedAtMs === 'number' &&
         Number.isFinite(dose.snoozedAtMs)
       ) {
         const snoozeTargetMs = dose.snoozedAtMs + SNOOZE_DELAY_MS;
+        if (snoozeTargetMs >= dose.scheduledAtMs + MISSED_WINDOW_MS) {
+          continue;
+        }
         if (isWithinDueWindow(snoozeTargetMs, nowMs, catchUpWindowMs)) {
           const id = buildReminderId('dose_snooze', dose.id, snoozeTargetMs);
           if (!hasFired(firedIds, id)) {
@@ -216,7 +237,7 @@ export function getDueReminders(params: {
                 ? `Snooze finished for ${dose.medicineName}. Open Paracetamol to log your dose.`
                 : 'Your 15-minute snooze finished. Open Paracetamol to check your dose.',
               doseId: dose.id,
-              actions: ['take', 'snooze'],
+              actions: doseActions,
             });
           }
         }

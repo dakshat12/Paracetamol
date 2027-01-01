@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useDemoFamily } from '../context/DemoFamilyContext';
+import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
 import { getTranslation } from '../i18n';
 import {
@@ -28,6 +29,7 @@ import {
   buildSchedulePreview,
   calculateTabletTotalSuggestion,
   formatReminderTime12h,
+  getDefaultTimesForCount,
   isUncountableFrequency,
   normalizeReminderTimes,
   parseFrequencyPerDay,
@@ -268,14 +270,60 @@ function isAllowedUploadFile(file: File): boolean {
   );
 }
 
+const PERSON_NAME_TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'shri', 'smt']);
+
+type PatientNameMatchStatus = 'match' | 'mismatch' | 'missing';
+
+function normalizePersonNameTokens(raw: string): string[] {
+  const withoutParens = raw.replace(/\([^)]*\)/g, ' ');
+  return withoutParens
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 1 && !PERSON_NAME_TITLES.has(token));
+}
+
+function comparePatientNameToPerson(
+  detectedPatientName: string | null | undefined,
+  selectedPersonName: string,
+): PatientNameMatchStatus {
+  const detectedTokens = normalizePersonNameTokens(detectedPatientName ?? '');
+  if (detectedTokens.length === 0) return 'missing';
+
+  const personTokens = normalizePersonNameTokens(selectedPersonName);
+  if (personTokens.length === 0) return 'mismatch';
+
+  if (
+    detectedTokens.length === personTokens.length &&
+    detectedTokens.every((token, index) => token === personTokens[index])
+  ) {
+    return 'match';
+  }
+
+  if (detectedTokens.length >= 2 && personTokens.length >= 2) {
+    const detectedFirst = detectedTokens[0];
+    const detectedLast = detectedTokens[detectedTokens.length - 1];
+    const personFirst = personTokens[0];
+    const personLast = personTokens[personTokens.length - 1];
+    if (detectedFirst === personFirst && detectedLast === personLast) {
+      return 'match';
+    }
+  }
+
+  return 'mismatch';
+}
+
 export function PrescriptionScanPage() {
-  const { activeProfile, addMedicineToActiveProfile } = useDemoFamily();
+  const { activeProfile, isSignedInMode, addMedicineToActiveProfile } = useDemoFamily();
+  const { session, profile, handleSessionExpired } = useAuth();
   const { language } = useAppSettings();
   const t = getTranslation(language);
   const tpw = t.medicalReports.prescriptionWarnings;
   const softWarningLang: 'en' | 'hi' | 'mr' =
     language === 'hi' || language === 'mr' ? language : 'en';
 
+  const personChooserRef = useRef<HTMLDivElement | null>(null);
   const [inputMode, setInputMode] = useState<InputMode>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -285,6 +333,8 @@ export function PrescriptionScanPage() {
 
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
   const [docMeta, setDocMeta] = useState<EditableDoctorAndFollowUp | null>(null);
+  const [detectedPatientName, setDetectedPatientName] = useState('');
+  const [patientNameOverrideConfirmed, setPatientNameOverrideConfirmed] = useState(false);
   const [checkedAgainstPaper, setCheckedAgainstPaper] = useState(false);
 
   const [isSavingAndChecking, setIsSavingAndChecking] = useState(false);
@@ -303,9 +353,37 @@ export function PrescriptionScanPage() {
     };
   }, [previewUrl]);
 
+  const activeProfileFullName = (
+    activeProfile as typeof activeProfile & { fullName?: string }
+  ).fullName?.trim();
+
+  const selectedPersonName = useMemo(() => {
+    if (isSignedInMode && profile?.id === activeProfile.id && profile.full_name.trim()) {
+      return profile.full_name.trim();
+    }
+    return activeProfileFullName || activeProfile.shortName;
+  }, [isSignedInMode, profile, activeProfile.id, activeProfile.shortName, activeProfileFullName]);
+
+  const patientNameMatchStatus = useMemo(
+    () => comparePatientNameToPerson(detectedPatientName, selectedPersonName),
+    [detectedPatientName, selectedPersonName],
+  );
+
+  const needsPatientNameDecision =
+    reviewItems.length > 0 &&
+    docMeta !== null &&
+    patientNameMatchStatus !== 'match' &&
+    !patientNameOverrideConfirmed;
+
+  useEffect(() => {
+    setPatientNameOverrideConfirmed(false);
+  }, [activeProfile.id]);
+
   const resetReviewState = () => {
     setReviewItems([]);
     setDocMeta(null);
+    setDetectedPatientName('');
+    setPatientNameOverrideConfirmed(false);
     setCheckedAgainstPaper(false);
     setSafetyResult(null);
     setSavedSoftWarnings([]);
@@ -354,14 +432,21 @@ export function PrescriptionScanPage() {
     setScanError(null);
     resetReviewState();
 
-    const res = await scanPrescriptionFile(selectedFile);
+    const res = await scanPrescriptionFile(selectedFile, {
+      accessToken: isSignedInMode ? session?.access_token ?? null : null,
+    });
     setIsScanning(false);
 
     if (!res.ok || res.items.length === 0) {
+      if (res.errorKind === 'auth' && isSignedInMode) {
+        void handleSessionExpired();
+      }
       setScanError(res.error || SCAN_FAILURE_MESSAGE);
       return;
     }
 
+    setDetectedPatientName(res.patient_name ?? '');
+    setPatientNameOverrideConfirmed(false);
     setReviewItems(buildReviewItems(res.items));
     setDocMeta(
       buildDoctorAndFollowUp(
@@ -382,14 +467,21 @@ export function PrescriptionScanPage() {
     setScanError(null);
     resetReviewState();
 
-    const res = await scanPrescriptionText(pastedText);
+    const res = await scanPrescriptionText(pastedText, {
+      accessToken: isSignedInMode ? session?.access_token ?? null : null,
+    });
     setIsScanning(false);
 
     if (!res.ok || res.items.length === 0) {
+      if (res.errorKind === 'auth' && isSignedInMode) {
+        void handleSessionExpired();
+      }
       setScanError(res.error || SCAN_FAILURE_MESSAGE);
       return;
     }
 
+    setDetectedPatientName(res.patient_name ?? '');
+    setPatientNameOverrideConfirmed(false);
     setReviewItems(buildReviewItems(res.items));
     setDocMeta(
       buildDoctorAndFollowUp(
@@ -465,12 +557,24 @@ export function PrescriptionScanPage() {
     );
   };
 
+  const setReminderCount = (itemId: string, count: number) => {
+    setCheckedAgainstPaper(false);
+    setReviewItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const defaults = getDefaultTimesForCount(count);
+        const nextTimes = defaults.map((def, idx) => item.reminderTimes[idx] || def);
+        return { ...item, reminderTimes: nextTimes };
+      }),
+    );
+  };
+
   const addReminderTime = (itemId: string) => {
     setCheckedAgainstPaper(false);
     setReviewItems((prev) =>
       prev.map((item) => {
         if (item.id !== itemId) return item;
-        const candidates = ['08:00', '14:00', '20:00', '22:00', '12:00'];
+        const candidates = ['08:00', '13:30', '18:30', '21:00', '12:00'];
         const next = candidates.find((c) => !item.reminderTimes.includes(c)) ?? '09:00';
         return { ...item, reminderTimes: [...item.reminderTimes, next] };
       }),
@@ -578,6 +682,7 @@ export function PrescriptionScanPage() {
   ).length;
   const canConfirmAndSave =
     reviewItems.length > 0 &&
+    !needsPatientNameDecision &&
     uncheckedLineCount === 0 &&
     missingNameCount === 0 &&
     checkedAgainstPaper &&
@@ -719,7 +824,9 @@ export function PrescriptionScanPage() {
             </Link>
           </div>
 
-          <PersonChooser />
+          <div ref={personChooserRef}>
+            <PersonChooser />
+          </div>
         </div>
       </PageHeaderBand>
 
@@ -921,8 +1028,64 @@ export function PrescriptionScanPage() {
             )}
           </section>
 
+          {/* Patient name mismatch or missing warning step (blocks review/save until user chooses) */}
+          {needsPatientNameDecision && (
+            <section
+              role="alert"
+              aria-labelledby="patient-name-warning-heading"
+              className="rounded-[28px] border-2 border-caution-fg/50 bg-caution-bg p-6 sm:p-8 space-y-5"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle
+                  className="mt-0.5 h-6 w-6 shrink-0 text-caution-fg"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1.5">
+                  <h2 id="patient-name-warning-heading" className="type-heading text-caution-fg">
+                    Check who this prescription is for
+                  </h2>
+                  <p className="max-w-[62ch] type-body font-bold text-ink">
+                    {patientNameMatchStatus === 'mismatch'
+                      ? `This prescription is for ${detectedPatientName.trim()}. You are adding it for ${selectedPersonName}.`
+                      : `No patient name was found on this prescription. You are adding it for ${selectedPersonName}.`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPatientNameOverrideConfirmed(true)}
+                  className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                >
+                  Add for {selectedPersonName} anyway
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    personChooserRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    const focusable = personChooserRef.current?.querySelector<HTMLElement>(
+                      'button, select, [tabindex]',
+                    );
+                    focusable?.focus();
+                  }}
+                  className="inline-flex min-h-[52px] items-center justify-center rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-ink hover:bg-canvas"
+                >
+                  Choose another person
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardAll}
+                  className="inline-flex min-h-[52px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-5 type-caption font-bold text-muted hover:text-ink"
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Step 2: Review every extracted line, doctor/follow-up details, reminder times, and schedule preview */}
-          {reviewItems.length > 0 && docMeta && (
+          {reviewItems.length > 0 && docMeta && !needsPatientNameDecision && (
             <section
               aria-labelledby="confirm-scan-heading"
               className="rounded-[28px] border-2 border-primary/40 bg-subtle p-6 sm:p-8 space-y-6"
@@ -1003,6 +1166,39 @@ export function PrescriptionScanPage() {
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
+                  <div
+                    className={[
+                      'rounded-[18px] border p-3.5 space-y-2',
+                      patientNameMatchStatus === 'match'
+                        ? 'border-border-subtle bg-canvas'
+                        : 'border-caution-fg/45 bg-caution-bg/60',
+                    ].join(' ')}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="doc-patientName" className="type-caption font-bold text-ink">
+                        Patient name
+                      </label>
+                      <span className="rounded-full border border-border-subtle bg-card px-2.5 py-0.5 text-[12px] font-bold text-muted">
+                        {!detectedPatientName.trim()
+                          ? 'Blank · please check'
+                          : patientNameMatchStatus === 'match'
+                            ? 'Matches selected person'
+                            : 'Different from selected person'}
+                      </span>
+                    </div>
+                    <input
+                      id="doc-patientName"
+                      type="text"
+                      value={detectedPatientName}
+                      onChange={(e) => {
+                        setCheckedAgainstPaper(false);
+                        setDetectedPatientName(e.target.value);
+                      }}
+                      placeholder="Not found — type patient name if shown"
+                      className="min-h-[48px] w-full rounded-[14px] border border-border-subtle bg-card px-3.5 type-body text-ink"
+                    />
+                  </div>
+
                   {(
                     [
                       {
@@ -1369,7 +1565,29 @@ export function PrescriptionScanPage() {
                               {item.fields.medicine_name.value.trim() || `Medicine ${idx + 1}`}
                             </h4>
                           </div>
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div
+                              role="group"
+                              aria-label="Times per day"
+                              className="flex items-center gap-1"
+                            >
+                              {[1, 2, 3, 4].map((n) => (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  aria-pressed={item.reminderTimes.length === n}
+                                  onClick={() => setReminderCount(item.id, n)}
+                                  className={[
+                                    'min-h-[44px] min-w-[44px] rounded-full border px-2.5 text-[14px] font-bold',
+                                    item.reminderTimes.length === n
+                                      ? 'border-primary bg-primary text-on-primary'
+                                      : 'border-border-subtle bg-card text-ink hover:bg-subtle',
+                                  ].join(' ')}
+                                >
+                                  {n}x
+                                </button>
+                              ))}
+                            </div>
                             {parsedTiming && (
                               <button
                                 type="button"

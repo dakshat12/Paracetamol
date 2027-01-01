@@ -47,6 +47,14 @@ function formatMedicineLine(med: ProfileMedicine): string {
   return cleanedNote ? `${med.name} — ${cleanedNote}` : med.name;
 }
 
+function readLocalIsMinor(userId: string): boolean {
+  try {
+    return localStorage.getItem(`paracetamol.profileIsMinor.${userId}`) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export function buildEmptySignedInProfile(
   userId: string,
   fullName: string,
@@ -61,6 +69,7 @@ export function buildEmptySignedInProfile(
     age: 0,
     roleLabel: role === 'caregiver' ? 'Caregiver' : 'Patient',
     isChildManaged: false,
+    isMinor: false,
     city: '',
     bloodGroup: '',
     weightKg: '',
@@ -208,6 +217,10 @@ export function DemoFamilyProvider({ children }: { children: ReactNode }) {
         const selfProfile: PatientProfile = {
           ...base,
           age: typeof healthRow?.age === 'number' ? healthRow.age : 0,
+          isMinor:
+            typeof healthRow?.is_minor === 'boolean'
+              ? healthRow.is_minor
+              : readLocalIsMinor(user.id),
           city: String(healthRow?.city || ''),
           bloodGroup: String(healthRow?.blood_group || ''),
           weightKg: String(healthRow?.weight_kg || ''),

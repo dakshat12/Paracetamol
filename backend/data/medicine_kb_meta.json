@@ -1,0 +1,22 @@
+{
+  "last_updated": "2026-12-31",
+  "sources": [
+    {
+      "name": "Indian-Medicine-Dataset (MIT License)",
+      "url": "https://github.com/junioralive/Indian-Medicine-Dataset",
+      "license": "MIT"
+    },
+    {
+      "name": "openFDA Drug Label API (CC0 1.0 Public Domain)",
+      "url": "https://open.fda.gov/apis/drug/label/",
+      "license": "CC0 1.0 Universal (Public Domain)"
+    }
+  ],
+  "counts": {
+    "brands": 241773,
+    "total_ingredients": 1630,
+    "ingredients_with_fda_interaction_data": 77,
+    "fda_labels_fetched": 86,
+    "interaction_pairs": 369
+  }
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Copy, Check, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import { Copy, Check, Plus, RefreshCw, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -63,15 +63,6 @@ interface SharedPersonSummary {
   sharedAlerts: SharedAlertItem[];
 }
 
-interface ChildProfileRow {
-  id: string;
-  full_name: string;
-  age: number;
-  allergies: string[];
-  conditions: string[];
-  notes: string;
-}
-
 export function SignedInFamilySection() {
   const { user, handleSessionExpired } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -82,7 +73,6 @@ export function SignedInFamilySection() {
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [mySharingLinks, setMySharingLinks] = useState<(MemberLinkRow & { otherName: string })[]>([]);
   const [sharedWithMe, setSharedWithMe] = useState<SharedPersonSummary[]>([]);
-  const [children, setChildren] = useState<ChildProfileRow[]>([]);
 
   // Forms
   const [familyName, setFamilyName] = useState('');
@@ -95,12 +85,6 @@ export function SignedInFamilySection() {
   const [joinShareAlerts, setJoinShareAlerts] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  const [childName, setChildName] = useState('');
-  const [childAge, setChildAge] = useState('10');
-  const [childAllergies, setChildAllergies] = useState('');
-  const [childConditions, setChildConditions] = useState('');
-  const [childNotes, setChildNotes] = useState('');
-
   const loadFamilyData = useCallback(async () => {
     if (!supabase || !user) return;
     setLoading(true);
@@ -111,7 +95,6 @@ export function SignedInFamilySection() {
         { data: famRows, error: famErr },
         { data: invRows, error: invErr },
         { data: memberRows, error: memErr },
-        { data: childRows, error: childErr },
       ] = await withTimeout(
         Promise.all([
           supabase.from('families').select('id, name, created_by').order('created_at', { ascending: true }),
@@ -126,16 +109,11 @@ export function SignedInFamilySection() {
             .select(
               'id, family_id, patient_user_id, caregiver_user_id, share_profile, share_medicines, share_dose_logs, share_records, share_vitals, share_alerts',
             ),
-          supabase
-            .from('child_profiles')
-            .select('id, full_name, age, allergies, conditions, notes')
-            .eq('parent_user_id', user.id)
-            .order('created_at', { ascending: true }),
         ]),
         12000,
       );
 
-      const firstErr = famErr || invErr || memErr || childErr;
+      const firstErr = famErr || invErr || memErr;
       if (firstErr) {
         if (isSessionExpiredError(firstErr)) {
           void handleSessionExpired();
@@ -284,7 +262,6 @@ export function SignedInFamilySection() {
       setInvites((invRows ?? []) as InviteRow[]);
       setMySharingLinks(mine);
       setSharedWithMe(summaries);
-      setChildren((childRows ?? []) as ChildProfileRow[]);
     } catch (err) {
       setErrorMsg(toPlainServiceError(err, 'database'));
     } finally {
@@ -476,72 +453,6 @@ export function SignedInFamilySection() {
     }
   };
 
-  const handleAddChild = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!supabase || !user || !childName.trim()) return;
-    const parsedAge = Number(childAge);
-    if (!Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge >= 18) {
-      setErrorMsg('Child age must be between 0 and 17.');
-      return;
-    }
-
-    const splitCsv = (s: string) =>
-      s
-        .split(',')
-        .map((x) => x.trim())
-        .filter(Boolean);
-
-    try {
-      const { error } = await withTimeout(
-        supabase.from('child_profiles').insert({
-          family_id: families[0]?.id ?? null,
-          parent_user_id: user.id,
-          full_name: childName.trim(),
-          age: parsedAge,
-          allergies: splitCsv(childAllergies),
-          conditions: splitCsv(childConditions),
-          notes: childNotes.trim(),
-        }),
-        12000,
-      );
-
-      if (error) {
-        if (isSessionExpiredError(error)) void handleSessionExpired();
-        setErrorMsg(toPlainServiceError(error, 'database'));
-        return;
-      }
-
-      setChildName('');
-      setChildAge('10');
-      setChildAllergies('');
-      setChildConditions('');
-      setChildNotes('');
-      setStatusMsg('Added parent-managed child profile.');
-      await loadFamilyData();
-    } catch (err) {
-      setErrorMsg(toPlainServiceError(err, 'database'));
-    }
-  };
-
-  const handleRemoveChild = async (childId: string) => {
-    if (!supabase) return;
-    try {
-      const { error } = await withTimeout(
-        supabase.from('child_profiles').delete().eq('id', childId),
-        12000,
-      );
-      if (error) {
-        if (isSessionExpiredError(error)) void handleSessionExpired();
-        setErrorMsg(toPlainServiceError(error, 'database'));
-        return;
-      }
-      setStatusMsg('Removed child profile.');
-      await loadFamilyData();
-    } catch (err) {
-      setErrorMsg(toPlainServiceError(err, 'database'));
-    }
-  };
-
   const copyCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
@@ -558,8 +469,7 @@ export function SignedInFamilySection() {
         <div>
           <h1 className="type-display text-ink">Family and sharing</h1>
           <p className="mt-2 max-w-[60ch] type-body text-muted">
-            Create a family, invite adults with a 48-hour code, choose what to share, and manage
-            child profiles.
+            Create a family, invite family members with a 48-hour code, and choose what to share.
           </p>
         </div>
 
@@ -1043,120 +953,6 @@ export function SignedInFamilySection() {
             })}
           </div>
         )}
-      </section>
-
-      {/* Parent-managed child profiles */}
-      <section className="rounded-[28px] border border-border-subtle bg-card p-6 space-y-5">
-        <div>
-          <h2 className="type-heading text-ink">Child profiles (parent-managed)</h2>
-          <p className="mt-1 type-caption text-muted">
-            Under-18 profiles are created and controlled by a parent. Children cannot edit their
-            own medicines.
-          </p>
-        </div>
-
-        {children.length > 0 && (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {children.map((child) => (
-              <li
-                key={child.id}
-                className="flex items-start justify-between gap-3 rounded-[20px] border border-border-subtle bg-canvas p-4"
-              >
-                <div className="space-y-1">
-                  <p className="type-body font-bold text-ink">
-                    {child.full_name}
-                    {child.age > 0 ? ` · Age ${child.age}` : ''}
-                  </p>
-                  {child.allergies.length > 0 && (
-                    <p className="type-caption font-bold text-danger-fg">
-                      Allergies: {child.allergies.join(', ')}
-                    </p>
-                  )}
-                  {child.conditions.length > 0 && (
-                    <p className="type-caption text-muted">
-                      Conditions: {child.conditions.join(', ')}
-                    </p>
-                  )}
-                  {child.notes && <p className="type-caption text-muted">{child.notes}</p>}
-                  <div className="pt-1">
-                    <Link
-                      to="/app/child-routine"
-                      className="inline-flex min-h-[44px] items-center rounded-full border border-border-subtle bg-card px-3.5 type-caption font-bold text-primary no-underline hover:bg-subtle"
-                    >
-                      Open child routine view
-                    </Link>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveChild(child.id)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border-subtle bg-card px-3 type-caption font-bold text-muted hover:text-ink"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Remove</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <form onSubmit={handleAddChild} className="space-y-3 border-t border-border-subtle pt-4">
-          <p className="type-caption font-bold text-ink">Add a child profile</p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <input
-              type="text"
-              required
-              value={childName}
-              onChange={(e) => setChildName(e.target.value)}
-              placeholder="Child full name"
-              aria-label="Child full name"
-              className="min-h-[48px] rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink sm:col-span-2"
-            />
-            <input
-              type="number"
-              required
-              min={0}
-              max={17}
-              value={childAge}
-              onChange={(e) => setChildAge(e.target.value)}
-              placeholder="Age (0–17)"
-              aria-label="Child age"
-              className="min-h-[48px] rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink"
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input
-              type="text"
-              value={childAllergies}
-              onChange={(e) => setChildAllergies(e.target.value)}
-              placeholder="Allergies (comma separated)"
-              aria-label="Child allergies"
-              className="min-h-[48px] rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink"
-            />
-            <input
-              type="text"
-              value={childConditions}
-              onChange={(e) => setChildConditions(e.target.value)}
-              placeholder="Conditions (comma separated)"
-              aria-label="Child conditions"
-              className="min-h-[48px] rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink"
-            />
-          </div>
-          <input
-            type="text"
-            value={childNotes}
-            onChange={(e) => setChildNotes(e.target.value)}
-            placeholder="Parent notes (optional)"
-            aria-label="Parent notes"
-            className="min-h-[48px] w-full rounded-[16px] border border-border-subtle bg-canvas px-4 type-body text-ink"
-          />
-          <button
-            type="submit"
-            className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover"
-          >
-            Save child profile
-          </button>
-        </form>
       </section>
     </div>
   );

@@ -6,8 +6,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from app.medicine_kb import (
+    MedicineKnowledgeBase,
+    MedicineSuggestion,
+    normalize_ingredient_key,
+    suggest_ingredients_with_ai,
+)
+
 Status = Literal["red", "yellow", "green", "grey"]
 ReasonSeverity = Literal["red", "yellow", "grey"]
+CheckStatus = Literal["checked", "partly_checked", "not_checked"]
 ReasonType = Literal[
     "interaction",
     "duplicate",
@@ -125,6 +133,9 @@ class InteractionRule:
     message: str
     source_link: str
     verified: bool
+    severity_level: str = ""  # 'major' | 'moderate' | 'minor'
+    data_source: str = ""
+    last_updated: str = ""
 
 
 @dataclass(frozen=True)
@@ -198,6 +209,11 @@ class ResolvedMedicine:
     ingredient: str | None
     known: bool
     confirmed: bool
+    ingredients: list[str] = field(default_factory=list)
+    check_status: CheckStatus = "not_checked"
+    status_message: str = ""
+    data_source: str = ""
+    last_updated: str = ""
 
 
 @dataclass(frozen=True)
@@ -212,6 +228,9 @@ class SafetyReason:
     source_link: str
     verified: bool
     is_example: bool = False
+    severity_level: str = ""
+    data_source: str = ""
+    last_updated: str = ""
 
 
 @dataclass(frozen=True)
@@ -246,6 +265,10 @@ class SafetyCheckResult:
     resolved_medicines: list[ResolvedMedicine]
     food_alcohol_cautions: list[FoodAlcoholCautionItem] = field(default_factory=list)
     generic_alternatives: list[GenericAlternativeItem] = field(default_factory=list)
+    checked_count: int = 0
+    partly_checked_count: int = 0
+    not_checked_count: int = 0
+    coverage_summary: str = ""
 
 
 _CONTRAINDICATION_TITLES: dict[ContraindicationType, str] = {
@@ -274,7 +297,35 @@ class SafetyRulesEngine:
         self.food_alcohol_cautions: dict[str, list[FoodAlcoholCautionRule]] = {}
         self.generic_alternatives: dict[str, GenericAlternativeRule] = {}
         self.known_ingredients: set[str] = set()
+        self.ingredients_with_interaction_data: set[str] = set()
+        self.kb = MedicineKnowledgeBase(self.data_dir / "medicine_kb.sqlite")
+        self._load_kb_data()
         self._load_csv_data()
+
+    def _load_kb_data(self) -> None:
+        if not self.kb.available:
+            return
+        for canonical, info in self.kb.ingredients.items():
+            self.known_ingredients.add(canonical)
+            if info.has_interaction_data:
+                self.ingredients_with_interaction_data.add(canonical)
+        for pair, rec in self.kb.interactions.items():
+            sev: ReasonSeverity = "red" if rec.ui_severity == "red" else "yellow"
+            self.interactions[pair] = InteractionRule(
+                ingredient_a=rec.ingredient_a,
+                ingredient_b=rec.ingredient_b,
+                severity=sev,
+                message=rec.explanation,
+                source_link=rec.source_link,
+                verified=rec.verified,
+                severity_level=rec.severity,
+                data_source=rec.data_source,
+                last_updated=rec.last_updated,
+            )
+            self.known_ingredients.add(rec.ingredient_a)
+            self.known_ingredients.add(rec.ingredient_b)
+            self.ingredients_with_interaction_data.add(rec.ingredient_a)
+            self.ingredients_with_interaction_data.add(rec.ingredient_b)
 
     def _load_csv_data(self) -> None:
         brands_path = self.data_dir / "brands.csv"
@@ -311,9 +362,14 @@ class SafetyRulesEngine:
                     message=row.get("message", "").strip(),
                     source_link=row.get("source_link", "").strip(),
                     verified=parse_bool(row.get("verified", "false")),
+                    severity_level="major" if severity == "red" else "moderate",
+                    data_source="Paracetamol curated rules",
+                    last_updated="",
                 )
                 self.known_ingredients.add(a)
                 self.known_ingredients.add(b)
+                self.ingredients_with_interaction_data.add(a)
+                self.ingredients_with_interaction_data.add(b)
 
         allergy_path = self.data_dir / "allergy_groups.csv"
         with allergy_path.open("r", encoding="utf-8", newline="") as f:
@@ -461,7 +517,78 @@ class SafetyRulesEngine:
                 if cand_norm in self.known_ingredients:
                     return cand, cand_norm, True
 
+        # Fall back to local SQLite knowledge base (Indian brands + multi-ingredient combos)
+        kb_res = self.kb.resolve_brand_or_ingredient(base, strength)
+        if kb_res and kb_res.ingredients:
+            joined_ing = " + ".join(kb_res.ingredients)
+            return kb_res.display_name, joined_ing, True
+
         return base, None, False
+
+    def _compute_check_status(
+        self,
+        ingredients: list[str],
+        known: bool,
+        confirmed: bool,
+    ) -> tuple[CheckStatus, str]:
+        if not known or not confirmed or not ingredients:
+            return (
+                "not_checked",
+                "We couldn't check this medicine. Please ask your doctor or pharmacist.",
+            )
+        if all(ing in self.ingredients_with_interaction_data for ing in ingredients):
+            return ("checked", "Checked against our interaction database.")
+        return (
+            "partly_checked",
+            "Ingredient identified, but interaction data is limited. Ask your doctor or pharmacist.",
+        )
+
+    def resolve_medicine_with_suggestions(
+        self,
+        raw_name: str,
+        strength: str = "",
+        allow_ai_fallback: bool = False,
+    ) -> dict[str, object]:
+        """Resolve a typed medicine name and return fuzzy/AI suggestions if uncertain."""
+        resolved = self._resolve_medicine(
+            MedicineInputItem(name=raw_name, confirmed=True, strength=strength)
+        )
+        suggestions: list[MedicineSuggestion] = []
+        if not resolved.known:
+            suggestions = self.kb.suggest_similar(raw_name, limit=5)
+            if allow_ai_fallback and not suggestions:
+                ai_ings = suggest_ingredients_with_ai(raw_name, self.known_ingredients)
+                if ai_ings:
+                    suggestions.append(
+                        MedicineSuggestion(
+                            display_name=" + ".join(i.title() for i in ai_ings),
+                            ingredients=ai_ings,
+                            match_score=0.0,
+                            data_source="AI suggested (unverified — confirm before saving)",
+                            ai_suggested=True,
+                        )
+                    )
+
+        return {
+            "input_name": resolved.input_name,
+            "known": resolved.known,
+            "ingredient": resolved.ingredient,
+            "ingredients": resolved.ingredients,
+            "check_status": resolved.check_status,
+            "status_message": resolved.status_message,
+            "data_source": resolved.data_source,
+            "last_updated": resolved.last_updated,
+            "suggestions": [
+                {
+                    "display_name": s.display_name,
+                    "ingredients": s.ingredients,
+                    "match_score": s.match_score,
+                    "data_source": s.data_source,
+                    "ai_suggested": s.ai_suggested,
+                }
+                for s in suggestions
+            ],
+        }
 
     def _resolve_medicine(self, item: MedicineInputItem) -> ResolvedMedicine:
         cleaned_input = item.name.strip()
@@ -475,18 +602,90 @@ class SafetyRulesEngine:
                 ingredient=None,
                 known=False,
                 confirmed=False,
+                ingredients=[],
+                check_status="not_checked",
+                status_message="We couldn't check this medicine. Please ask your doctor or pharmacist.",
             )
 
-        _check_name, ingredient, known = self.normalize_scanned_medicine_name(
-            cleaned_input,
-            item.strength,
-        )
-        if known and ingredient is not None:
+        # 1. Exact CSV brand or single known ingredient check first
+        base = strip_form_prefix(cleaned_input)
+        base_norm = normalize_name(base)
+        synonym_norm = normalize_ingredient_key(base)
+
+        if base_norm in self.brands:
+            rule = self.brands[base_norm]
+            ings = [rule.ingredient]
+            c_status, c_msg = self._compute_check_status(ings, True, is_confirmed)
             return ResolvedMedicine(
                 input_name=cleaned_input,
-                ingredient=ingredient,
+                ingredient=rule.ingredient,
                 known=True,
                 confirmed=is_confirmed,
+                ingredients=ings,
+                check_status=c_status,
+                status_message=c_msg,
+                data_source="Paracetamol brand list",
+                last_updated="",
+            )
+
+        if synonym_norm and synonym_norm in self.known_ingredients:
+            ings = [synonym_norm]
+            kb_info = self.kb.ingredients.get(synonym_norm)
+            c_status, c_msg = self._compute_check_status(ings, True, is_confirmed)
+            return ResolvedMedicine(
+                input_name=cleaned_input,
+                ingredient=synonym_norm,
+                known=True,
+                confirmed=is_confirmed,
+                ingredients=ings,
+                check_status=c_status,
+                status_message=c_msg,
+                data_source=kb_info.data_source if kb_info else "Paracetamol ingredient list",
+                last_updated=kb_info.last_updated if kb_info else "",
+            )
+
+        # 2. Separate strength + CSV brand check (e.g. "Dolo" + "650 mg" -> "Dolo 650")
+        strength_clean = re.sub(r"\s+", " ", (item.strength or "").strip())
+        if strength_clean:
+            candidates = [f"{base} {strength_clean}"]
+            num_match = _STRENGTH_NUMBER_RE.match(strength_clean)
+            if num_match:
+                num_str = num_match.group(1)
+                if num_str.lower() != strength_clean.lower():
+                    candidates.append(f"{base} {num_str}")
+            for cand in candidates:
+                cand_norm = normalize_name(cand)
+                if cand_norm in self.brands:
+                    rule = self.brands[cand_norm]
+                    ings = [rule.ingredient]
+                    c_status, c_msg = self._compute_check_status(ings, True, is_confirmed)
+                    return ResolvedMedicine(
+                        input_name=cleaned_input,
+                        ingredient=rule.ingredient,
+                        known=True,
+                        confirmed=is_confirmed,
+                        ingredients=ings,
+                        check_status=c_status,
+                        status_message=c_msg,
+                        data_source="Paracetamol brand list",
+                        last_updated="",
+                    )
+
+        # 3. Local SQLite knowledge base (241k+ Indian brands, multi-ingredient combos like K-Glim-M)
+        kb_res = self.kb.resolve_brand_or_ingredient(cleaned_input, item.strength)
+        if kb_res and kb_res.ingredients:
+            ings = kb_res.ingredients
+            c_status, c_msg = self._compute_check_status(ings, True, is_confirmed)
+            return ResolvedMedicine(
+                input_name=cleaned_input,
+                ingredient=" + ".join(ings),
+                known=True,
+                confirmed=is_confirmed,
+                ingredients=ings,
+                check_status=c_status,
+                status_message=c_msg,
+                data_source=kb_res.data_source,
+                last_updated=kb_res.last_updated,
             )
 
         return ResolvedMedicine(
@@ -494,6 +693,9 @@ class SafetyRulesEngine:
             ingredient=None,
             known=False,
             confirmed=is_confirmed,
+            ingredients=[],
+            check_status="not_checked",
+            status_message="We couldn't check this medicine. Please ask your doctor or pharmacist.",
         )
 
     def _matches_contraindication(
@@ -621,79 +823,90 @@ class SafetyRulesEngine:
                     )
                 )
 
-        known_confirmed = [m for m in resolved if m.known and m.confirmed and m.ingredient]
+        known_confirmed = [m for m in resolved if m.known and m.confirmed and m.ingredients]
 
-        # 3. Allergy checks -> red
+        # 3. Allergy checks across ALL resolved ingredients -> red
+        seen_allergies: set[tuple[str, str]] = set()
         for med in known_confirmed:
-            assert med.ingredient is not None
-            if med.ingredient in normalized_allergies:
-                reasons.append(
-                    SafetyReason(
-                        type="allergy",
-                        severity="red",
-                        title="Allergy alert",
-                        what=f"{med.input_name} contains {med.ingredient}, which is listed in your allergies.",
-                        why="Taking a medicine you are allergic to can cause a serious reaction.",
-                        what_to_do="Do not take this medicine until you speak with your doctor or pharmacist.",
-                        medicines=[med.input_name],
-                        source_link="",
-                        verified=False,
-                    )
-                )
-
-            for group_rule in self.allergy_groups.get(med.ingredient, []):
-                if group_rule.allergy_group in normalized_allergies:
+            for ing in med.ingredients:
+                if ing in normalized_allergies and (med.input_name, ing) not in seen_allergies:
+                    seen_allergies.add((med.input_name, ing))
                     reasons.append(
                         SafetyReason(
                             type="allergy",
                             severity="red",
                             title="Allergy alert",
-                            what=f"{med.input_name} ({med.ingredient}) belongs to the {group_rule.allergy_group} group, which is in your allergies.",
-                            why=f"People with a {group_rule.allergy_group} allergy can react to medicines in the same group.",
+                            what=f"{med.input_name} contains {ing}, which is listed in your allergies.",
+                            why="Taking a medicine you are allergic to can cause a serious reaction.",
                             what_to_do="Do not take this medicine until you speak with your doctor or pharmacist.",
                             medicines=[med.input_name],
-                            source_link=group_rule.source_link,
-                            verified=group_rule.verified,
+                            source_link="",
+                            verified=False,
                         )
                     )
 
-        # 4. Drug-drug interaction checks (pairwise) -> rule severity (red/yellow)
+                for group_rule in self.allergy_groups.get(ing, []):
+                    if (
+                        group_rule.allergy_group in normalized_allergies
+                        and (med.input_name, group_rule.allergy_group) not in seen_allergies
+                    ):
+                        seen_allergies.add((med.input_name, group_rule.allergy_group))
+                        reasons.append(
+                            SafetyReason(
+                                type="allergy",
+                                severity="red",
+                                title="Allergy alert",
+                                what=f"{med.input_name} ({ing}) belongs to the {group_rule.allergy_group} group, which is in your allergies.",
+                                why=f"People with a {group_rule.allergy_group} allergy can react to medicines in the same group.",
+                                what_to_do="Do not take this medicine until you speak with your doctor or pharmacist.",
+                                medicines=[med.input_name],
+                                source_link=group_rule.source_link,
+                                verified=group_rule.verified,
+                            )
+                        )
+
+        # 4. Drug-drug interaction checks across EVERY pair of ingredients (including combination drugs)
         seen_pairs: set[tuple[str, str]] = set()
         for i in range(len(known_confirmed)):
             for j in range(i + 1, len(known_confirmed)):
-                ing_a = known_confirmed[i].ingredient
-                ing_b = known_confirmed[j].ingredient
-                assert ing_a is not None and ing_b is not None
-                if ing_a == ing_b:
-                    continue
-                pair = (min(ing_a, ing_b), max(ing_a, ing_b))
-                if pair in seen_pairs:
-                    continue
-                rule = self.interactions.get(pair)
-                if rule:
-                    seen_pairs.add(pair)
-                    reasons.append(
-                        SafetyReason(
-                            type="interaction",
-                            severity=rule.severity,
-                            title="Medicines that clash",
-                            what=f"{known_confirmed[i].input_name} and {known_confirmed[j].input_name} clash.",
-                            why=rule.message or f"{ing_a} and {ing_b} have a recorded interaction.",
-                            what_to_do="Do not take these together until you speak with your doctor or pharmacist.",
-                            medicines=[
-                                known_confirmed[i].input_name,
-                                known_confirmed[j].input_name,
-                            ],
-                            source_link=rule.source_link,
-                            verified=rule.verified,
-                        )
-                    )
+                med_a = known_confirmed[i]
+                med_b = known_confirmed[j]
+                for ing_a in med_a.ingredients:
+                    for ing_b in med_b.ingredients:
+                        if ing_a == ing_b:
+                            continue
+                        pair = (min(ing_a, ing_b), max(ing_a, ing_b))
+                        if pair in seen_pairs:
+                            continue
+                        rule = self.interactions.get(pair)
+                        if rule:
+                            seen_pairs.add(pair)
+                            reasons.append(
+                                SafetyReason(
+                                    type="interaction",
+                                    severity=rule.severity,
+                                    title="Medicines that clash",
+                                    what=f"{med_a.input_name} ({ing_a}) and {med_b.input_name} ({ing_b}) interact.",
+                                    why=rule.message or f"{ing_a} and {ing_b} have a recorded interaction.",
+                                    what_to_do=(
+                                        "Do not take these together until you speak with your doctor or pharmacist."
+                                        if rule.severity == "red"
+                                        else "Check with your doctor or pharmacist before taking these together."
+                                    ),
+                                    medicines=[med_a.input_name, med_b.input_name],
+                                    source_link=rule.source_link,
+                                    verified=rule.verified,
+                                    severity_level=rule.severity_level,
+                                    data_source=rule.data_source,
+                                    last_updated=rule.last_updated,
+                                )
+                            )
 
-        # 5. Duplicate ingredient checks -> yellow
+        # 5. Duplicate ingredient checks across ALL ingredients -> yellow
         by_ingredient: dict[str, list[ResolvedMedicine]] = {}
         for med in known_confirmed:
-            assert med.ingredient is not None
-            by_ingredient.setdefault(med.ingredient, []).append(med)
+            for ing in med.ingredients:
+                by_ingredient.setdefault(ing, []).append(med)
 
         for ingredient, meds in by_ingredient.items():
             if len(meds) > 1:
@@ -713,80 +926,78 @@ class SafetyRulesEngine:
                     )
                 )
 
-        # 6. Contraindication checks (kidney, liver, pregnancy, breastfeeding, age_group)
+        # 6. Contraindication checks across ALL ingredients
         seen_contra: set[tuple[str, str, str]] = set()
         for med in known_confirmed:
-            assert med.ingredient is not None
-            for contra in self.contraindications.get(med.ingredient, []):
-                matched, match_label = self._matches_contraindication(contra, ctx)
-                if not matched:
-                    continue
-                dedupe_key = (med.ingredient, contra.condition_type, contra.condition_match)
-                if dedupe_key in seen_contra:
-                    continue
-                seen_contra.add(dedupe_key)
-                reasons.append(
-                    SafetyReason(
-                        type="contraindication",
-                        severity=contra.severity,
-                        title=_CONTRAINDICATION_TITLES[contra.condition_type],
-                        what=f"{med.input_name} ({med.ingredient}) has a caution for {match_label}.",
-                        why=contra.message,
-                        what_to_do=contra.what_to_do,
-                        medicines=[med.input_name],
-                        source_link=contra.source_link,
-                        verified=contra.verified,
-                        is_example=contra.is_example,
-                    )
-                )
-
-        # 7. Food and alcohol cautions (always collected for known confirmed medicines;
-        #    if alcohol_use=True is explicitly supplied, alcohol cautions also elevate status)
-        seen_cautions: set[tuple[str, str, str]] = set()
-        for med in known_confirmed:
-            assert med.ingredient is not None
-            for caution in self.food_alcohol_cautions.get(med.ingredient, []):
-                caution_key = (med.ingredient, caution.trigger_type, caution.trigger_label)
-                if caution_key in seen_cautions:
-                    continue
-                seen_cautions.add(caution_key)
-                food_alcohol_items.append(
-                    FoodAlcoholCautionItem(
-                        medicine=med.input_name,
-                        ingredient=med.ingredient,
-                        trigger_type=caution.trigger_type,
-                        trigger_label=caution.trigger_label,
-                        severity=caution.severity,
-                        message=caution.message,
-                        what_to_do=caution.what_to_do,
-                        is_example=caution.is_example,
-                        source_link=caution.source_link,
-                        verified=caution.verified,
-                    )
-                )
-                if caution.trigger_type == "alcohol" and ctx.alcohol_use is True:
+            for ing in med.ingredients:
+                for contra in self.contraindications.get(ing, []):
+                    matched, match_label = self._matches_contraindication(contra, ctx)
+                    if not matched:
+                        continue
+                    dedupe_key = (ing, contra.condition_type, contra.condition_match)
+                    if dedupe_key in seen_contra:
+                        continue
+                    seen_contra.add(dedupe_key)
                     reasons.append(
                         SafetyReason(
-                            type="food_alcohol",
-                            severity=caution.severity,
-                            title=f"Alcohol caution for {med.input_name}",
-                            what=f"{med.input_name} ({med.ingredient}) has an alcohol caution.",
-                            why=caution.message,
-                            what_to_do=caution.what_to_do,
+                            type="contraindication",
+                            severity=contra.severity,
+                            title=_CONTRAINDICATION_TITLES[contra.condition_type],
+                            what=f"{med.input_name} ({ing}) has a caution for {match_label}.",
+                            why=contra.message,
+                            what_to_do=contra.what_to_do,
                             medicines=[med.input_name],
-                            source_link=caution.source_link,
-                            verified=caution.verified,
-                            is_example=caution.is_example,
+                            source_link=contra.source_link,
+                            verified=contra.verified,
+                            is_example=contra.is_example,
                         )
                     )
+
+        # 7. Food and alcohol cautions across ALL ingredients
+        seen_cautions: set[tuple[str, str, str]] = set()
+        for med in known_confirmed:
+            for ing in med.ingredients:
+                for caution in self.food_alcohol_cautions.get(ing, []):
+                    caution_key = (ing, caution.trigger_type, caution.trigger_label)
+                    if caution_key in seen_cautions:
+                        continue
+                    seen_cautions.add(caution_key)
+                    food_alcohol_items.append(
+                        FoodAlcoholCautionItem(
+                            medicine=med.input_name,
+                            ingredient=ing,
+                            trigger_type=caution.trigger_type,
+                            trigger_label=caution.trigger_label,
+                            severity=caution.severity,
+                            message=caution.message,
+                            what_to_do=caution.what_to_do,
+                            is_example=caution.is_example,
+                            source_link=caution.source_link,
+                            verified=caution.verified,
+                        )
+                    )
+                    if caution.trigger_type == "alcohol" and ctx.alcohol_use is True:
+                        reasons.append(
+                            SafetyReason(
+                                type="food_alcohol",
+                                severity=caution.severity,
+                                title=f"Alcohol caution for {med.input_name}",
+                                what=f"{med.input_name} ({ing}) has an alcohol caution.",
+                                why=caution.message,
+                                what_to_do=caution.what_to_do,
+                                medicines=[med.input_name],
+                                source_link=caution.source_link,
+                                verified=caution.verified,
+                                is_example=caution.is_example,
+                            )
+                        )
 
         # 8. Generic-alternative notes (always informational; "confirm with your pharmacist")
         seen_generics: set[str] = set()
         for med in known_confirmed:
-            assert med.ingredient is not None
             norm_input = normalize_name(med.input_name)
-            gen_rule = self.generic_alternatives.get(norm_input) or self.generic_alternatives.get(
-                med.ingredient
+            gen_rule = self.generic_alternatives.get(norm_input) or (
+                self.generic_alternatives.get(med.ingredients[0]) if len(med.ingredients) == 1 else None
             )
             if gen_rule and norm_input not in seen_generics:
                 seen_generics.add(norm_input)
@@ -801,6 +1012,15 @@ class SafetyRulesEngine:
                     )
                 )
 
+        # Sort reasons by severity: red > yellow > grey
+        reasons.sort(key=lambda r: SEVERITY_RANK.get(r.severity, 0), reverse=True)
+
+        checked_count = sum(1 for m in resolved if m.check_status == "checked")
+        partly_checked_count = sum(1 for m in resolved if m.check_status == "partly_checked")
+        not_checked_count = sum(1 for m in resolved if m.check_status == "not_checked")
+        total_meds = len(resolved)
+        coverage_summary = f"{checked_count} of {total_meds} {'medicine' if total_meds == 1 else 'medicines'} checked"
+
         if not reasons:
             return SafetyCheckResult(
                 status="green",
@@ -809,6 +1029,10 @@ class SafetyRulesEngine:
                 resolved_medicines=resolved,
                 food_alcohol_cautions=food_alcohol_items,
                 generic_alternatives=generic_items,
+                checked_count=checked_count,
+                partly_checked_count=partly_checked_count,
+                not_checked_count=not_checked_count,
+                coverage_summary=coverage_summary,
             )
 
         # Overall status: highest severity among reasons (red > yellow > grey)
@@ -831,4 +1055,8 @@ class SafetyRulesEngine:
             resolved_medicines=resolved,
             food_alcohol_cautions=food_alcohol_items,
             generic_alternatives=generic_items,
+            checked_count=checked_count,
+            partly_checked_count=partly_checked_count,
+            not_checked_count=not_checked_count,
+            coverage_summary=coverage_summary,
         )

@@ -22,10 +22,24 @@ import {
   type TimeOfDay,
 } from '../data/demoDoses';
 import { useDemoFamily } from '../context/DemoFamilyContext';
+import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
 import { useSafetyCheck } from '../context/SafetyCheckContext';
 import { useDoseLogs, type DoseLogEntry } from '../context/DoseLogContext';
 import { useSpeechFeedback } from '../hooks/useSpeechFeedback';
+import { supabase } from '../lib/supabase';
+import { formatMedicineLineText } from '../lib/formatMedicineText';
+import {
+  formatMedicineScheduleNote,
+  getDefaultTimesForCount,
+  MEAL_OPTIONS,
+  medicineNeedsTime,
+  parseMedicineScheduleNote,
+  validateUniqueTimes,
+  WEEKDAY_OPTIONS,
+  type MealOption,
+  type WeekdayKey,
+} from '../lib/prescriptionSchedule';
 import { PatientSummaryCard } from '../components/today/PatientSummaryCard';
 import { PillPicture } from '../components/today/PillPicture';
 import { PersonChooser } from '../components/layout/PersonChooser';
@@ -125,7 +139,8 @@ function StatusBadge({
 }
 
 export function TodayPage() {
-  const { activeProfile, isSignedInMode } = useDemoFamily();
+  const { user } = useAuth();
+  const { activeProfile, isSignedInMode, updateActiveProfile } = useDemoFamily();
   const { language, announce } = useAppSettings();
   const { result: safetyResult, isLoading: safetyLoading } = useSafetyCheck();
   const {
@@ -202,15 +217,91 @@ export function TodayPage() {
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
   const [recentlyTakenId, setRecentlyTakenId] = useState<string | null>(null);
 
+  // Inline "Set time" editor on Today for medicines saved without times
+  const [settingTimeMedId, setSettingTimeMedId] = useState<string | null>(null);
+  const [setTimeAsNeeded, setSetTimeAsNeeded] = useState(false);
+  const [setTimeCount, setSetTimeCount] = useState<number>(1);
+  const [setTimeValues, setSetTimeValues] = useState<string[]>(() => getDefaultTimesForCount(1));
+  const [setTimeMeal, setSetTimeMeal] = useState<MealOption>('After food');
+  const [setTimeDays, setSetTimeDays] = useState<WeekdayKey[]>([]);
+  const [setTimeNote, setSetTimeNote] = useState('');
+  const [setTimeError, setSetTimeError] = useState<string | null>(null);
+
   const profileStates = useMemo(
     () => getTodayStatesForProfile(activeProfile.id),
     [getTodayStatesForProfile, activeProfile.id],
   );
 
+  const medicinesNeedingTime = useMemo(() => {
+    const scheduledNames = new Set(
+      profileStates.map((s) => s.dose.medicineName.trim().toLowerCase()),
+    );
+    return activeProfile.medicines.filter((med) => {
+      if (!medicineNeedsTime(med.scheduleNote)) return false;
+      if (!isSignedInMode && scheduledNames.has(med.name.trim().toLowerCase())) return false;
+      return true;
+    });
+  }, [activeProfile.medicines, profileStates, isSignedInMode]);
+
+  const openSetTimeOnToday = (medId: string, currentScheduleNote: string) => {
+    const parsed = parseMedicineScheduleNote(currentScheduleNote);
+    const initialTimes = parsed.times.length > 0 ? parsed.times : getDefaultTimesForCount(1);
+    setSettingTimeMedId(medId);
+    setSetTimeAsNeeded(parsed.asNeeded);
+    setSetTimeCount(Math.min(4, Math.max(1, initialTimes.length)));
+    setSetTimeValues(initialTimes);
+    setSetTimeMeal(parsed.meal);
+    setSetTimeDays(parsed.days);
+    setSetTimeNote(parsed.note);
+    setSetTimeError(null);
+  };
+
+  const handleSaveTimeOnToday = async (medId: string) => {
+    setSetTimeError(null);
+    if (!setTimeAsNeeded) {
+      const check = validateUniqueTimes(setTimeValues);
+      if (!check.ok) {
+        setSetTimeError(check.error || 'Each dose must have a different time.');
+        return;
+      }
+    }
+
+    const nextScheduleNote = formatMedicineScheduleNote({
+      times: setTimeAsNeeded ? [] : setTimeValues,
+      asNeeded: setTimeAsNeeded,
+      meal: setTimeMeal,
+      days: setTimeAsNeeded ? [] : setTimeDays,
+      note: formatMedicineLineText(setTimeNote),
+    });
+
+    const nextMedicines = activeProfile.medicines.map((m) =>
+      m.id === medId ? { ...m, scheduleNote: nextScheduleNote } : m,
+    );
+    const nextCurrentLines = nextMedicines.map((m) =>
+      m.scheduleNote ? `${m.name} — ${m.scheduleNote}` : m.name,
+    );
+
+    updateActiveProfile({
+      medicines: nextMedicines,
+      currentMedicines: nextCurrentLines,
+    });
+
+    if (isSignedInMode && user && supabase && !medId.startsWith('temp-')) {
+      void supabase
+        .from('medicines')
+        .update({ schedule_note: nextScheduleNote })
+        .eq('id', medId)
+        .eq('patient_user_id', user.id);
+    }
+
+    setSettingTimeMedId(null);
+    announce('Saved medicine time.');
+  };
+
   const nextDoseState = useMemo(
     () =>
       profileStates.find(
-        (s) => s.status === 'missed' || s.status === 'pending' || s.status === 'snoozed',
+        (s) => s.status === 'pending' || s.status === 'snoozed',
       ) ?? null,
     [profileStates],
   );
@@ -780,30 +871,34 @@ export function TodayPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleAction(nextDoseState.dose, 'taken')}
-                className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover sm:flex-none"
-              >
-                <Check className="h-5 w-5" aria-hidden="true" />
-                <span>{t.today.iTookIt}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAction(nextDoseState.dose, 'snoozed')}
-                className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-ink hover:bg-canvas"
-              >
-                {t.today.snooze15}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAction(nextDoseState.dose, 'skipped')}
-                className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-muted hover:bg-canvas"
-              >
-                {t.today.skipThisDose}
-              </button>
-            </div>
+            {nextDoseState.status !== 'missed' && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAction(nextDoseState.dose, 'taken')}
+                  className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover sm:flex-none"
+                >
+                  <Check className="h-5 w-5" aria-hidden="true" />
+                  <span>{t.today.iTookIt}</span>
+                </button>
+                {nextDoseState.canSnooze && (
+                  <button
+                    type="button"
+                    onClick={() => handleAction(nextDoseState.dose, 'snoozed')}
+                    className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-ink hover:bg-canvas"
+                  >
+                    {t.today.snooze15}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleAction(nextDoseState.dose, 'skipped')}
+                  className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-card px-5 type-caption font-bold text-muted hover:bg-canvas"
+                >
+                  {t.today.skipThisDose}
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mt-3 space-y-1">
@@ -816,6 +911,200 @@ export function TodayPage() {
           </div>
         )}
       </section>
+
+      {/* Medicines without a scheduled time yet (no reminders / never Missed until time is set) */}
+      {medicinesNeedingTime.length > 0 && !activeProfile.isChildManaged && (
+        <section
+          aria-labelledby="unset-time-meds-heading"
+          className="rounded-[24px] border border-border-subtle bg-card p-5 space-y-3"
+        >
+          <h2 id="unset-time-meds-heading" className="type-heading text-ink">
+            Medicines without a set time
+          </h2>
+          <ul className="space-y-3">
+            {medicinesNeedingTime.map((med) => {
+              const isEditingThis = settingTimeMedId === med.id;
+              return (
+                <li
+                  key={med.id}
+                  className="rounded-[18px] border border-border-subtle bg-canvas p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="type-body font-bold text-ink">{med.name}</p>
+                      {med.scheduleNote && (
+                        <p className="type-caption text-muted">{med.scheduleNote}</p>
+                      )}
+                    </div>
+                    {!isEditingThis && (
+                      <button
+                        type="button"
+                        onClick={() => openSetTimeOnToday(med.id, med.scheduleNote)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-primary bg-subtle px-4 type-caption font-bold text-primary hover:bg-card"
+                      >
+                        <Clock className="h-4 w-4" aria-hidden="true" />
+                        <span>Set time</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {isEditingThis && (
+                    <div className="space-y-3 border-t border-border-subtle pt-3">
+                      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3">
+                        <span className="type-caption font-bold text-ink">Only when needed</span>
+                        <input
+                          type="checkbox"
+                          checked={setTimeAsNeeded}
+                          onChange={(e) => {
+                            setSetTimeAsNeeded(e.target.checked);
+                            setSetTimeError(null);
+                          }}
+                          className="h-5 w-5 accent-[#0E7C86]"
+                        />
+                      </label>
+
+                      {!setTimeAsNeeded && (
+                        <>
+                          <div className="grid grid-cols-4 gap-2">
+                            {[1, 2, 3, 4].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                aria-pressed={setTimeCount === n}
+                                onClick={() => {
+                                  setSetTimeCount(n);
+                                  const defs = getDefaultTimesForCount(n);
+                                  setSetTimeValues((prev) => defs.map((d, i) => prev[i] || d));
+                                }}
+                                className={[
+                                  'min-h-[44px] rounded-[12px] border type-caption font-bold',
+                                  setTimeCount === n
+                                    ? 'border-primary bg-primary text-on-primary'
+                                    : 'border-border-subtle bg-card text-ink',
+                                ].join(' ')}
+                              >
+                                {n}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="grid gap-2.5 sm:grid-cols-2">
+                            {setTimeValues.map((tVal, tIdx) => (
+                              <div key={`today-time-${med.id}-${tIdx}`}>
+                                <label
+                                  htmlFor={`today-time-input-${med.id}-${tIdx}`}
+                                  className="block type-caption font-bold text-muted"
+                                >
+                                  Dose {tIdx + 1} time
+                                </label>
+                                <input
+                                  id={`today-time-input-${med.id}-${tIdx}`}
+                                  type="time"
+                                  value={tVal}
+                                  onChange={(e) => {
+                                    setSetTimeError(null);
+                                    setSetTimeValues((prev) =>
+                                      prev.map((x, i) => (i === tIdx ? e.target.value : x)),
+                                    );
+                                  }}
+                                  className="mt-1 min-h-[48px] w-full rounded-[14px] border border-border-subtle bg-card px-3.5 type-body font-bold text-ink"
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              aria-pressed={setTimeDays.length === 0}
+                              onClick={() => setSetTimeDays([])}
+                              className={[
+                                'min-h-[44px] rounded-full border px-3.5 type-caption font-bold',
+                                setTimeDays.length === 0
+                                  ? 'border-primary bg-primary text-on-primary'
+                                  : 'border-border-subtle bg-card text-ink',
+                              ].join(' ')}
+                            >
+                              Every day
+                            </button>
+                            {WEEKDAY_OPTIONS.map((day) => {
+                              const active = setTimeDays.includes(day);
+                              return (
+                                <button
+                                  key={day}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setSetTimeDays((prev) =>
+                                      prev.includes(day)
+                                        ? prev.filter((d) => d !== day)
+                                        : [...prev, day],
+                                    )
+                                  }
+                                  className={[
+                                    'min-h-[44px] min-w-[44px] rounded-full border px-3 type-caption font-bold',
+                                    active
+                                      ? 'border-primary bg-primary text-on-primary'
+                                      : 'border-border-subtle bg-card text-ink',
+                                  ].join(' ')}
+                                >
+                                  {day}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+
+                      <div className="flex flex-wrap gap-2">
+                        {MEAL_OPTIONS.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            aria-pressed={setTimeMeal === opt}
+                            onClick={() => setSetTimeMeal(opt)}
+                            className={[
+                              'min-h-[44px] rounded-full border px-3.5 type-caption font-bold',
+                              setTimeMeal === opt
+                                ? 'border-primary bg-primary text-on-primary'
+                                : 'border-border-subtle bg-card text-ink',
+                            ].join(' ')}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+
+                      {setTimeError && (
+                        <p role="alert" className="type-caption font-bold text-danger-fg">
+                          {setTimeError}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveTimeOnToday(med.id)}
+                          className="inline-flex min-h-[44px] items-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                        >
+                          Save schedule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSettingTimeMedId(null)}
+                          className="inline-flex min-h-[44px] items-center rounded-full border border-border-subtle bg-card px-4 type-caption font-bold text-muted hover:text-ink"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Signature "Today" day path: morning to night */}
       <section aria-labelledby="day-path-heading" className="space-y-5">
@@ -919,7 +1208,7 @@ export function TodayPage() {
                           </div>
                         </div>
 
-                        {!isTaken && (
+                        {!isTaken && state.status !== 'missed' && (
                           <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-border-subtle pt-4">
                             <button
                               type="button"
@@ -929,13 +1218,15 @@ export function TodayPage() {
                               <Check className="h-5 w-5" aria-hidden="true" />
                               <span>{t.today.iTookIt}</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAction(dose, 'snoozed')}
-                              className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
-                            >
-                              {t.today.snooze15}
-                            </button>
+                            {state.canSnooze && (
+                              <button
+                                type="button"
+                                onClick={() => handleAction(dose, 'snoozed')}
+                                className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
+                              >
+                                {t.today.snooze15}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleAction(dose, 'skipped')}

@@ -403,17 +403,17 @@ export function ChildRoutinePage() {
           ) : children.length === 0 ? (
             <div className="rounded-[28px] border border-border-subtle bg-card p-6 space-y-4">
               <p className="type-body text-ink">
-                No child profiles are added to your account yet.
+                No child profiles are linked to your account yet.
               </p>
               <p className="max-w-[58ch] type-caption text-muted">
-                A parent can add an under-18 child profile from the Family screen, then open this
-                big-picture sticker view together with their child.
+                Children use their own separate Paracetamol accounts and can join your family group
+                with a 48-hour invite code.
               </p>
               <Link
                 to="/app/family"
                 className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-primary px-6 type-body font-bold text-on-primary no-underline hover:bg-primary-hover"
               >
-                Open Family to add a child profile
+                Open Family and sharing
               </Link>
             </div>
           ) : (

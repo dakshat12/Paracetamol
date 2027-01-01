@@ -90,14 +90,11 @@ export function EmergencyCardPage() {
 
   const emergencyContactText = useMemo(() => {
     const name = cardProfile.emergencyContactName?.trim();
-    const relation = cardProfile.emergencyContactRelation?.trim();
     const phone = cardProfile.emergencyContactPhone?.trim();
     if (!name && !phone) return '';
-    const who = name ? (relation ? `${name} (${relation})` : name) : '';
-    return [who, phone].filter(Boolean).join(' — ');
+    return [name, phone].filter(Boolean).join(' — ');
   }, [
     cardProfile.emergencyContactName,
-    cardProfile.emergencyContactRelation,
     cardProfile.emergencyContactPhone,
   ]);
 

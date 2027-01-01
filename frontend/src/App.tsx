@@ -60,6 +60,10 @@ export function App() {
 
                   {/* Patient & caregiver routes (also open to Guest Demo; doctors redirect to /doctor) */}
                   <Route element={<PatientOrCaregiverGuard />}>
+                    <Route
+                      path="/app/complete-profile"
+                      element={<HealthProfilePage onboardingMode />}
+                    />
                     <Route path="/app" element={<AppShell />}>
                       <Route index element={<HomePage />} />
                       <Route path="today" element={<TodayPage />} />

@@ -26,6 +26,7 @@ import {
   loadHealthTimelineForPerson,
   type HealthTimelineEvent,
 } from '../lib/confirmedHealthProfile';
+import { readProfileUpdatesForProfile } from './HealthProfilePage';
 import {
   computeLast30DaysLine,
   computeMonthlyOnTimeBars,
@@ -110,6 +111,11 @@ export function HistoryPage() {
   const profileLogs = useMemo(
     () => logs.filter((entry) => entry.profileId === activeProfile.id),
     [logs, activeProfile.id],
+  );
+
+  const profileUpdates = useMemo(
+    () => readProfileUpdatesForProfile(activeProfile.id),
+    [activeProfile.id, activeProfile.allergies, activeProfile.conditions, activeProfile.kidneyNotes, activeProfile.liverNotes],
   );
 
   const selectedDateLogs = useMemo(
@@ -1169,6 +1175,28 @@ export function HistoryPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Dated profile updates (conditions, allergies, kidney/liver notes) */}
+      {profileUpdates.length > 0 && (
+        <section
+          aria-labelledby="profile-updates-history-heading"
+          className="glass-card space-y-4 p-6 sm:p-7"
+        >
+          <h2 id="profile-updates-history-heading" className="type-heading text-ink">
+            Profile updates
+          </h2>
+          <ul className="space-y-2.5">
+            {profileUpdates.map((entry) => (
+              <li
+                key={entry.id}
+                className="rounded-[18px] border border-border-subtle bg-canvas px-4 py-3 type-body text-ink"
+              >
+                Profile update: {entry.summary} on {entry.readableDate}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Unified medical reports, abnormal findings & confirmed/resolved conditions timeline */}

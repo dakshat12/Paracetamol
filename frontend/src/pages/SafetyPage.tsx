@@ -218,11 +218,15 @@ export function SafetyPage() {
               {translateOverallSafetyMessage(result, t)}
             </h2>
             <p className="max-w-[60ch] type-caption text-ink">
+              {result.coverage_summary ? `${result.coverage_summary} · ` : ''}
               {t.safety.checkedCount(
                 activeProfile.medicines.length,
                 activeProfile.allergies.length,
                 activeProfile.shortName,
               )}
+            </p>
+            <p className="type-caption text-muted">
+              This check does not replace advice from your doctor or pharmacist.
             </p>
           </section>
         )
@@ -253,7 +257,10 @@ export function SafetyPage() {
                         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 type-caption font-bold ${palette.badge}`}
                       >
                         <palette.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>{palette.label}</span>
+                        <span>
+                          {palette.label}
+                          {reason.severity_level ? ` (${reason.severity_level})` : ''}
+                        </span>
                       </span>
 
                       {!reason.verified && (
@@ -329,6 +336,13 @@ export function SafetyPage() {
                     <div className="border-t border-border-subtle pt-3">
                       <dt className="type-caption font-bold text-muted">{t.safety.sourceLabel}</dt>
                       <dd className="mt-0.5 type-caption text-muted">
+                        {reason.data_source && (
+                          <span className="font-bold text-ink">
+                            {reason.data_source}
+                            {reason.last_updated ? ` (updated ${reason.last_updated})` : ''}
+                            {reason.source_link ? ' · ' : ''}
+                          </span>
+                        )}
                         {reason.source_link ? (
                           <a
                             href={reason.source_link}
@@ -338,9 +352,9 @@ export function SafetyPage() {
                           >
                             {reason.source_link}
                           </a>
-                        ) : (
+                        ) : !reason.data_source ? (
                           <span>{t.safety.sourcePending}</span>
-                        )}
+                        ) : null}
                       </dd>
                     </div>
                   </dl>
@@ -467,30 +481,61 @@ export function SafetyPage() {
           </h2>
 
           <ul className="divide-y divide-border-subtle">
-            {result.resolved_medicines.map((med, idx) => (
-              <li
-                key={`${med.input_name}-${idx}`}
-                className="space-y-3 py-4 first:pt-0 last:pb-0"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="type-body font-bold text-ink">{med.input_name}</span>
-                  {med.known && med.ingredient ? (
-                    <span className="rounded-full bg-subtle px-3 py-1 type-caption font-bold text-ink">
-                      {t.safety.ingredientPrefix}: {med.ingredient}
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-unknown-bg px-3 py-1 type-caption font-bold text-unknown-fg">
-                      {t.safety.notInListGrey}
-                    </span>
-                  )}
-                </div>
+            {result.resolved_medicines.map((med, idx) => {
+              const checkStatus =
+                med.check_status ?? (med.known && med.ingredient ? 'checked' : 'not_checked');
+              const ingredientLabel =
+                med.ingredients && med.ingredients.length > 0
+                  ? med.ingredients.join(' + ')
+                  : med.ingredient;
+              return (
+                <li
+                  key={`${med.input_name}-${idx}`}
+                  className="space-y-3 py-4 first:pt-0 last:pb-0"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="type-body font-bold text-ink">{med.input_name}</span>
+                      {ingredientLabel && (
+                        <p className="type-caption text-muted">
+                          {t.safety.ingredientPrefix}: {ingredientLabel}
+                          {med.data_source ? ` · ${med.data_source}` : ''}
+                        </p>
+                      )}
+                    </div>
 
-                <AboutMedicineCard
-                  medicineName={med.input_name}
-                  ingredient={med.ingredient}
-                />
-              </li>
-            ))}
+                    {checkStatus === 'checked' ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-safe-fg/30 bg-safe-bg px-3 py-1 type-caption font-bold text-safe-fg">
+                        <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Checked</span>
+                      </span>
+                    ) : checkStatus === 'partly_checked' ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-caution-fg/30 bg-caution-bg px-3 py-1 type-caption font-bold text-caution-fg">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Partly checked</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-unknown-fg/30 bg-unknown-bg px-3 py-1 type-caption font-bold text-unknown-fg">
+                        <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Not checked</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {checkStatus !== 'checked' && (
+                    <p className="rounded-[14px] border border-border-subtle bg-canvas px-3.5 py-2.5 type-caption font-bold text-ink">
+                      {med.status_message ||
+                        "We couldn't check this medicine. Please ask your doctor or pharmacist."}
+                    </p>
+                  )}
+
+                  <AboutMedicineCard
+                    medicineName={med.input_name}
+                    ingredient={med.ingredient}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

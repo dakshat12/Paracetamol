@@ -4,8 +4,8 @@ import {
   Bell,
   Check,
   ExternalLink,
-  Minus,
   Package,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -25,6 +25,7 @@ import {
   estimateDaysRemaining,
   EXTERNAL_PHARMACY_LINKS,
   getStockStatus,
+  INVENTORY_UPDATED_EVENT,
   loadDemoInventory,
   saveDemoInventory,
   type InventoryItem,
@@ -43,6 +44,8 @@ export function InventoryPage() {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [editingStockId, setEditingStockId] = useState<string | null>(null);
+  const [editingStockValue, setEditingStockValue] = useState('');
 
   // New inventory item form
   const [medicineName, setMedicineName] = useState('');
@@ -97,6 +100,18 @@ export function InventoryPage() {
   useEffect(() => {
     void loadSignedInInventory();
   }, [loadSignedInInventory]);
+
+  useEffect(() => {
+    const handleInventoryUpdated = () => {
+      if (isSignedInMode) {
+        void loadSignedInInventory();
+      } else {
+        setDemoItems(loadDemoInventory());
+      }
+    };
+    window.addEventListener(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+    return () => window.removeEventListener(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+  }, [isSignedInMode, loadSignedInInventory]);
 
   const activeItems = useMemo(() => {
     if (isSignedInMode) return signedInItems;
@@ -191,12 +206,17 @@ export function InventoryPage() {
     announce(`Saved ${cleanedName} to inventory.`);
   };
 
-  const handleAdjustStock = async (item: InventoryItem, delta: number) => {
+  const handleSetStock = async (item: InventoryItem, rawQty: number) => {
     if (activeProfile.isChildManaged) return;
     setErrorMsg(null);
     setStatusMsg(null);
 
-    const nextQty = Math.max(0, Math.round((item.quantityOnHand + delta) * 100) / 100);
+    if (!Number.isFinite(rawQty) || rawQty < 0) {
+      setErrorMsg('Stock count must be 0 or higher.');
+      return;
+    }
+
+    const nextQty = Math.max(0, Math.round(rawQty * 100) / 100);
     const nowIso = new Date().toISOString();
 
     if (isSignedInMode && supabase && user) {
@@ -231,7 +251,13 @@ export function InventoryPage() {
       saveDemoInventory(updated);
     }
 
+    setEditingStockId(null);
+    setEditingStockValue('');
     announce(`${item.medicineName} count updated to ${nextQty} ${item.unitLabel}.`);
+  };
+
+  const handleAdjustStock = async (item: InventoryItem, delta: number) => {
+    await handleSetStock(item, item.quantityOnHand + delta);
   };
 
   const handleRemoveItem = async (itemId: string) => {
@@ -609,14 +635,57 @@ export function InventoryPage() {
 
                     {!activeProfile.isChildManaged && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleAdjustStock(item, -1)}
-                          className="inline-flex min-h-[48px] items-center gap-1 rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
-                        >
-                          <Minus className="h-4 w-4" aria-hidden="true" />
-                          <span>Use 1</span>
-                        </button>
+                        {editingStockId === item.id ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleSetStock(item, Number(editingStockValue));
+                            }}
+                            className="flex flex-wrap items-center gap-2"
+                          >
+                            <label htmlFor={`correct-stock-${item.id}`} className="sr-only">
+                              Correct stock for {item.medicineName}
+                            </label>
+                            <input
+                              id={`correct-stock-${item.id}`}
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              required
+                              value={editingStockValue}
+                              onChange={(e) => setEditingStockValue(e.target.value)}
+                              className="min-h-[44px] w-24 rounded-[12px] border border-border-subtle bg-canvas px-3 type-caption font-bold text-ink"
+                            />
+                            <button
+                              type="submit"
+                              className="inline-flex min-h-[44px] items-center rounded-full bg-primary px-3.5 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingStockId(null);
+                                setEditingStockValue('');
+                              }}
+                              className="inline-flex min-h-[44px] items-center rounded-full border border-border-subtle bg-canvas px-3.5 type-caption font-bold text-muted hover:bg-subtle"
+                            >
+                              Cancel
+                            </button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStockId(item.id);
+                              setEditingStockValue(String(item.quantityOnHand));
+                            }}
+                            className="inline-flex min-h-[48px] items-center gap-1 rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <span>Correct stock</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleAdjustStock(item, 10)}

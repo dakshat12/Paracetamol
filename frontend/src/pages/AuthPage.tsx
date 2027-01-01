@@ -84,6 +84,24 @@ interface AuthLocationState {
   openDoctorSignUp?: boolean;
 }
 
+const RETURNING_USER_STORAGE_KEY = 'paracetamol.hasSignedUp.v1';
+
+function hasSignedUpBefore(): boolean {
+  try {
+    return localStorage.getItem(RETURNING_USER_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberReturningUser(): void {
+  try {
+    localStorage.setItem(RETURNING_USER_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function AuthPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -97,7 +115,9 @@ export function AuthPage() {
       ? 'forgot'
       : locationState?.openDoctorSignUp
         ? 'signup'
-        : 'signin',
+        : hasSignedUpBefore()
+          ? 'signin'
+          : 'signup',
   );
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -106,6 +126,7 @@ export function AuthPage() {
   const [selectedRole, setSelectedRole] = useState<PublicUserRole>(() =>
     locationState?.openDoctorSignUp ? 'doctor' : 'patient',
   );
+  const [isMinorSignup, setIsMinorSignup] = useState(false);
   const [resetCooldown, setResetCooldown] = useState(0);
 
   // Doctor sign-up fields
@@ -252,6 +273,7 @@ export function AuthPage() {
         password,
         fullName,
         role: selectedRole,
+        isMinor: selectedRole === 'patient' ? isMinorSignup : false,
         doctorDetails:
           selectedRole === 'doctor'
             ? {
@@ -274,6 +296,15 @@ export function AuthPage() {
         return;
       }
 
+      rememberReturningUser();
+      if (selectedRole === 'patient') {
+        try {
+          localStorage.setItem('paracetamol.pendingIsMinor.v1', isMinorSignup ? 'true' : 'false');
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+
       if (res.needsEmailConfirm) {
         setInfoMsg(
           'Account created. Open the confirmation link in your email, then come back here to sign in.',
@@ -293,6 +324,7 @@ export function AuthPage() {
       return;
     }
 
+    rememberReturningUser();
     navigate(homePathForRole(res.role), { replace: true });
   };
 
@@ -460,7 +492,7 @@ export function AuthPage() {
 
             <div
               role="tablist"
-              aria-label="Sign in or create account"
+              aria-label="Log in or create account"
               className="grid grid-cols-2 gap-2 rounded-full border border-border-subtle bg-subtle p-1.5"
             >
               <button
@@ -473,7 +505,7 @@ export function AuthPage() {
                   mode === 'signin' ? 'bg-primary text-on-primary' : 'text-ink hover:bg-card',
                 ].join(' ')}
               >
-                Sign in
+                Log in
               </button>
               <button
                 type="button"
@@ -576,7 +608,7 @@ export function AuthPage() {
                     onClick={() => switchMode('signin')}
                     className="inline-flex min-h-[44px] items-center rounded-[10px] px-1 type-caption font-bold text-accent-text underline underline-offset-4 hover:text-ink"
                   >
-                    Back to sign in
+                    Back to log in
                   </button>
                 </div>
               </form>
@@ -759,6 +791,47 @@ export function AuthPage() {
                       );
                     })}
                   </div>
+                </fieldset>
+              )}
+
+              {mode === 'signup' && selectedRole === 'patient' && (
+                <fieldset className="space-y-3 rounded-[22px] border border-border-subtle bg-subtle p-4 sm:p-5">
+                  <legend className="type-caption font-bold text-ink">
+                    Is this account for someone under 18?
+                  </legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      aria-pressed={!isMinorSignup}
+                      onClick={() => setIsMinorSignup(false)}
+                      className={[
+                        'min-h-[52px] rounded-[16px] border px-4 type-body font-bold transition-colors',
+                        !isMinorSignup
+                          ? 'border-2 border-primary bg-primary text-on-primary'
+                          : 'border-border-subtle bg-card text-ink hover:bg-canvas',
+                      ].join(' ')}
+                    >
+                      No
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={isMinorSignup}
+                      onClick={() => setIsMinorSignup(true)}
+                      className={[
+                        'min-h-[52px] rounded-[16px] border px-4 type-body font-bold transition-colors',
+                        isMinorSignup
+                          ? 'border-2 border-primary bg-primary text-on-primary'
+                          : 'border-border-subtle bg-card text-ink hover:bg-canvas',
+                      ].join(' ')}
+                    >
+                      Yes
+                    </button>
+                  </div>
+                  {isMinorSignup && (
+                    <p className="type-caption text-muted">
+                      We will keep profile setup simple and ask for an age under 18.
+                    </p>
+                  )}
                 </fieldset>
               )}
 
@@ -986,7 +1059,7 @@ export function AuthPage() {
                 {submitting
                   ? 'Please wait...'
                   : mode === 'signin'
-                    ? 'Sign in with email'
+                    ? 'Log in with email'
                     : 'Create my account'}
               </button>
             </form>

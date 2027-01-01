@@ -56,6 +56,8 @@ export function PatientOrCaregiverGuard() {
     isLoading,
     isConsentLoading,
     consentLoadError,
+    isPatientProfileLoading,
+    isProfileComplete,
     retryConsentCheck,
     signOut,
     user,
@@ -69,7 +71,10 @@ export function PatientOrCaregiverGuard() {
     return <Outlet />;
   }
 
-  if (isLoading || (user && isConsentLoading)) {
+  if (
+    isLoading ||
+    (user && (isConsentLoading || (role === 'patient' && isPatientProfileLoading)))
+  ) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-canvas p-6 text-ink">
         <p className="type-body font-bold">Checking your session...</p>
@@ -94,6 +99,18 @@ export function PatientOrCaregiverGuard() {
   // Require first sign-in consent for signed-in patients/caregivers (guests stay on Guest Demo)
   if (user && !consent) {
     return <FirstSignInConsentScreen />;
+  }
+
+  // Force incomplete signed-in patients to complete their profile before using /app/*
+  if (user && role === 'patient' && !isProfileComplete) {
+    if (location.pathname !== '/app/complete-profile') {
+      return <Navigate to="/app/complete-profile" replace />;
+    }
+    return <Outlet />;
+  }
+
+  if (location.pathname === '/app/complete-profile') {
+    return <Navigate to="/app/today" replace />;
   }
 
   // Guests (demo), patients, and caregivers are allowed in /app/*

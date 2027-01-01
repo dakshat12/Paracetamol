@@ -25,6 +25,7 @@ import {
   buildWeeklyReportData,
   triggerFileDownload,
 } from '../lib/reportsExport';
+import { readProfileUpdatesForProfile } from './HealthProfilePage';
 
 function sanitizeFileSlug(raw: string): string {
   return (
@@ -44,6 +45,10 @@ export function ReportsPage() {
   const profileLogs = useMemo(
     () => logs.filter((entry) => entry.profileId === activeProfile.id),
     [logs, activeProfile.id],
+  );
+  const profileUpdates = useMemo(
+    () => readProfileUpdatesForProfile(activeProfile.id),
+    [activeProfile.id, activeProfile.allergies, activeProfile.conditions, activeProfile.kidneyNotes, activeProfile.liverNotes],
   );
   const monthlyBars = useMemo(() => computeMonthlyOnTimeBars(profileLogs, 12), [profileLogs]);
   const streaks = useMemo(
@@ -280,6 +285,15 @@ export function ReportsPage() {
                   {activeProfile.kidneyNotes && activeProfile.liverNotes ? ' · ' : ''}
                   {activeProfile.liverNotes ? `Liver: ${activeProfile.liverNotes}` : ''}
                 </p>
+              )}
+              {profileUpdates.length > 0 && (
+                <ul className="space-y-1 pt-1 text-[13px] text-ink print:text-[11px]">
+                  {profileUpdates.slice(0, 5).map((entry) => (
+                    <li key={entry.id}>
+                      Profile update: {entry.summary} on {entry.readableDate}
+                    </li>
+                  ))}
+                </ul>
               )}
             </section>
 

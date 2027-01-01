@@ -18,6 +18,17 @@ import { useAuth } from './AuthContext';
 import { useDemoFamily } from './DemoFamilyContext';
 import { supabase } from '../lib/supabase';
 import { isSessionExpiredError, withTimeout } from '../lib/plainErrors';
+import {
+  buildDoseLogId,
+  clearStockDecrementLedger,
+  decrementStockForTakenDose,
+  parseDoseQuantity,
+  restoreStockForUndoneDose,
+} from '../lib/inventoryStore';
+import { buildScheduledDosesForMedicine } from '../lib/prescriptionSchedule';
+
+export const MISSED_WINDOW_MINUTES = 120;
+export const SNOOZE_MINUTES = 15;
 
 export interface DoseLogEntry {
   doseId: string;
@@ -35,6 +46,7 @@ export interface ComputedDoseState {
   statusNote?: string;
   log?: DoseLogEntry;
   overdueMinutes: number;
+  canSnooze: boolean;
 }
 
 export interface AdherenceCounts {
@@ -67,6 +79,11 @@ const LOGS_STORAGE_KEY = 'paracetamol.doseLogs.v2';
 const LEGACY_LOGS_STORAGE_KEY = 'paracetamol.doseLogs.v1';
 const CLOCK_STORAGE_KEY = 'paracetamol.demoClockMinutes.v1';
 const DEFAULT_APP_MINUTES = 13 * 60 + 15; // 1:15 PM
+
+function getCurrentClockMinutes(): number {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes();
+}
 
 function formatMinutesAsClock(totalMinutes: number): string {
   const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
@@ -210,7 +227,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
     };
   }, [isSignedInMode, user, handleSessionExpired]);
 
-  const [appMinutes, setAppMinutes] = useState<number>(() => {
+  const [demoMinutes, setDemoMinutes] = useState<number>(() => {
     try {
       const raw = localStorage.getItem(CLOCK_STORAGE_KEY);
       if (raw !== null) {
@@ -223,6 +240,19 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
     return DEFAULT_APP_MINUTES;
   });
 
+  const [realMinutes, setRealMinutes] = useState<number>(() => getCurrentClockMinutes());
+
+  useEffect(() => {
+    if (!isSignedInMode) return;
+    setRealMinutes(getCurrentClockMinutes());
+    const id = window.setInterval(() => {
+      setRealMinutes(getCurrentClockMinutes());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [isSignedInMode]);
+
+  const appMinutes = isSignedInMode ? realMinutes : demoMinutes;
+
   useEffect(() => {
     if (isSignedInMode) return;
     try {
@@ -233,30 +263,36 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
   }, [guestLogs, isSignedInMode]);
 
   useEffect(() => {
+    if (isSignedInMode) return;
     try {
-      localStorage.setItem(CLOCK_STORAGE_KEY, String(appMinutes));
+      localStorage.setItem(CLOCK_STORAGE_KEY, String(demoMinutes));
     } catch {
       // Ignore storage errors
     }
-  }, [appMinutes]);
+  }, [demoMinutes, isSignedInMode]);
 
   const activeDoses: DemoDose[] = useMemo(() => {
-    if (!isSignedInMode) return INITIAL_DEMO_DOSES;
-    return activeProfile.medicines.map((med, idx) => ({
-      id: med.id,
-      profileId: activeProfile.id,
-      timeOfDay: idx % 2 === 0 ? 'morning' : 'night',
-      timeLabel: idx % 2 === 0 ? '9:00 AM' : '9:00 PM',
-      scheduledMinutes: idx % 2 === 0 ? 9 * 60 : 21 * 60,
-      medicineName: med.name,
-      purpose: med.purpose,
-      doseDetail: med.resolvedIngredient
-        ? `Active ingredient: ${med.resolvedIngredient}`
-        : 'Saved medicine',
-      foodInstruction: med.scheduleNote || 'As prescribed by your doctor',
-      pillShape: idx % 2 === 0 ? 'round-white' : 'oval-cream',
-    }));
-  }, [isSignedInMode, activeProfile.id, activeProfile.medicines]);
+    if (isSignedInMode) {
+      return activeProfile.medicines.flatMap((med) =>
+        buildScheduledDosesForMedicine(med, activeProfile.id, todayDateKey),
+      );
+    }
+
+    // Demo mode: keep initial demo doses, plus any newly added or time-edited medicines
+    const extraDemoDoses: DemoDose[] = [];
+    const existingDemoNamesForActive = new Set(
+      INITIAL_DEMO_DOSES.filter((d) => d.profileId === activeProfile.id).map((d) =>
+        d.medicineName.trim().toLowerCase(),
+      ),
+    );
+    for (const med of activeProfile.medicines) {
+      const built = buildScheduledDosesForMedicine(med, activeProfile.id, todayDateKey);
+      if (built.length > 0 && !existingDemoNamesForActive.has(med.name.trim().toLowerCase())) {
+        extraDemoDoses.push(...built);
+      }
+    }
+    return [...INITIAL_DEMO_DOSES, ...extraDemoDoses];
+  }, [isSignedInMode, activeProfile.id, activeProfile.medicines, todayDateKey]);
 
   const logs = isSignedInMode ? dbLogs : guestLogs;
 
@@ -273,6 +309,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
           statusNote: `Taken at ${todayLog.displayTime}`,
           log: todayLog,
           overdueMinutes: 0,
+          canSnooze: false,
         };
       }
 
@@ -283,19 +320,23 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
           statusNote: `Skipped at ${todayLog.displayTime}`,
           log: todayLog,
           overdueMinutes: 0,
+          canSnooze: false,
         };
       }
 
       const overdueMinutes = appMinutes - dose.scheduledMinutes;
-      if (overdueMinutes > 60) {
+      if (overdueMinutes >= MISSED_WINDOW_MINUTES) {
         return {
           dose,
           status: 'missed',
-          statusNote: `Missed (${overdueMinutes} min past ${dose.timeLabel})`,
+          statusNote: `Missed. Was due ${dose.timeLabel}`,
           log: todayLog,
           overdueMinutes,
+          canSnooze: false,
         };
       }
+
+      const canSnooze = appMinutes + SNOOZE_MINUTES < dose.scheduledMinutes + MISSED_WINDOW_MINUTES;
 
       if (todayLog?.status === 'snoozed') {
         return {
@@ -304,6 +345,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
           statusNote: `Snoozed at ${todayLog.displayTime}`,
           log: todayLog,
           overdueMinutes: Math.max(0, overdueMinutes),
+          canSnooze,
         };
       }
 
@@ -311,6 +353,7 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
         dose,
         status: 'pending',
         overdueMinutes: Math.max(0, overdueMinutes),
+        canSnooze,
       };
     },
     [logs, todayDateKey, appMinutes],
@@ -332,6 +375,23 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
       const previous = logs.find(
         (entry) => entry.doseId === dose.id && entry.dateKey === todayDateKey,
       );
+
+      const isAlreadyMissed =
+        previous?.status !== 'taken' &&
+        previous?.status !== 'skipped' &&
+        appMinutes >= dose.scheduledMinutes + MISSED_WINDOW_MINUTES;
+
+      if (isAlreadyMissed) {
+        return previous;
+      }
+
+      if (
+        status === 'snoozed' &&
+        appMinutes + SNOOZE_MINUTES >= dose.scheduledMinutes + MISSED_WINDOW_MINUTES
+      ) {
+        return previous;
+      }
+
       const displayTime = formatMinutesAsClock(appMinutes);
       const newEntry: DoseLogEntry = {
         doseId: dose.id,
@@ -367,6 +427,24 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
         ]);
       }
 
+      const doseLogId = buildDoseLogId(dose.profileId, dose.id, todayDateKey);
+      if (status === 'taken' && previous?.status !== 'taken') {
+        void decrementStockForTakenDose({
+          doseLogId,
+          profileId: dose.profileId,
+          medicineName: dose.medicineName,
+          quantity: parseDoseQuantity(dose.doseDetail),
+          isSignedInMode,
+          userId: user?.id,
+        });
+      } else if (status !== 'taken' && previous?.status === 'taken') {
+        void restoreStockForUndoneDose({
+          doseLogId,
+          isSignedInMode,
+          userId: user?.id,
+        });
+      }
+
       return previous;
     },
     [logs, todayDateKey, appMinutes, isSignedInMode, user],
@@ -374,6 +452,30 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
 
   const restoreDoseLog = useCallback(
     (doseId: string, previousLog: DoseLogEntry | undefined) => {
+      const currentLog = logs.find(
+        (entry) => entry.doseId === doseId && entry.dateKey === todayDateKey,
+      );
+      const profileId = currentLog?.profileId ?? previousLog?.profileId ?? activeProfile.id;
+      const doseLogId = buildDoseLogId(profileId, doseId, todayDateKey);
+
+      if (currentLog?.status === 'taken' && previousLog?.status !== 'taken') {
+        void restoreStockForUndoneDose({
+          doseLogId,
+          isSignedInMode,
+          userId: user?.id,
+        });
+      } else if (currentLog?.status !== 'taken' && previousLog?.status === 'taken') {
+        const matchedDose = activeDoses.find((d) => d.id === doseId);
+        void decrementStockForTakenDose({
+          doseLogId,
+          profileId,
+          medicineName: previousLog.medicineName,
+          quantity: parseDoseQuantity(matchedDose?.doseDetail),
+          isSignedInMode,
+          userId: user?.id,
+        });
+      }
+
       if (isSignedInMode && user && supabase) {
         setDbLogs((prev) => {
           const withoutCurrent = prev.filter(
@@ -413,11 +515,11 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
         return previousLog ? [...withoutCurrent, previousLog] : withoutCurrent;
       });
     },
-    [todayDateKey, isSignedInMode, user],
+    [logs, todayDateKey, isSignedInMode, user, activeProfile.id, activeDoses],
   );
 
   const fastForwardOneHour = useCallback(() => {
-    setAppMinutes((prev) => {
+    setDemoMinutes((prev) => {
       const next = Math.min(23 * 60 + 55, prev + 60);
       announce(`Demo clock moved forward to ${formatMinutesAsClock(next)}.`);
       return next;
@@ -427,14 +529,16 @@ export function DoseLogProvider({ children }: { children: ReactNode }) {
   const resetDemoLogsAndClock = useCallback(() => {
     if (!isSignedInMode) {
       setGuestLogs(buildInitialSeedLogs());
+      clearStockDecrementLedger();
     }
-    setAppMinutes(DEFAULT_APP_MINUTES);
+    setDemoMinutes(DEFAULT_APP_MINUTES);
     announce('Reset demo clock to 1:15 PM.');
   }, [isSignedInMode, announce]);
 
   const clearLocalDoseLogs = useCallback(() => {
     setDbLogs([]);
     setGuestLogs([]);
+    clearStockDecrementLedger();
     try {
       localStorage.removeItem(LOGS_STORAGE_KEY);
       localStorage.removeItem(LEGACY_LOGS_STORAGE_KEY);

@@ -72,6 +72,9 @@ interface AuthContextValue {
   consent: UserConsentRecord | null;
   isConsentLoading: boolean;
   consentLoadError: string | null;
+  isPatientProfileLoading: boolean;
+  isProfileComplete: boolean;
+  markProfileComplete: (fullName?: string) => void;
   isPasswordRecovery: boolean;
   clearPasswordRecovery: () => void;
   retryConsentCheck: () => Promise<void>;
@@ -84,6 +87,7 @@ interface AuthContextValue {
     password: string;
     fullName: string;
     role: PublicUserRole;
+    isMinor?: boolean;
     doctorDetails?: DoctorSignUpDetails;
   }) => Promise<AuthActionResult>;
   signIn: (params: { email: string; password: string }) => Promise<AuthActionResult>;
@@ -146,6 +150,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [consent, setConsent] = useState<UserConsentRecord | null>(null);
   const [isConsentLoading, setIsConsentLoading] = useState<boolean>(false);
   const [consentLoadError, setConsentLoadError] = useState<string | null>(null);
+  const [isPatientProfileLoading, setIsPatientProfileLoading] = useState<boolean>(false);
+  const [isProfileComplete, setIsProfileComplete] = useState<boolean>(true);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
@@ -238,6 +244,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const fetchPatientProfileComplete = useCallback(
+    async (userId: string, loadedProfile: UserProfileRecord): Promise<boolean> => {
+      if (loadedProfile.role !== 'patient') return true;
+      if (!supabase) return true;
+      if (!loadedProfile.full_name.trim()) return false;
+      try {
+        const { data, error } = await withTimeout(
+          supabase
+            .from('patient_profiles')
+            .select('age')
+            .eq('user_id', userId)
+            .maybeSingle(),
+          10000,
+        );
+        if (error) {
+          // Do not lock out on transient read error; consent check handles network retry
+          return true;
+        }
+        return Boolean(
+          data &&
+            typeof data.age === 'number' &&
+            Number.isFinite(data.age) &&
+            data.age >= 0,
+        );
+      } catch {
+        return true;
+      }
+    },
+    [],
+  );
+
+  const markProfileComplete = useCallback((updatedFullName?: string) => {
+    setIsProfileComplete(true);
+    setIsPatientProfileLoading(false);
+    if (typeof updatedFullName === 'string' && updatedFullName.trim()) {
+      setProfile((prev) => (prev ? { ...prev, full_name: updatedFullName.trim() } : prev));
+    }
+  }, []);
+
   useEffect(() => {
     if (!supabase) {
       setIsLoading(false);
@@ -255,6 +300,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setProfile(null);
           setConsent(null);
           setIsConsentLoading(false);
+          setIsPatientProfileLoading(false);
+          setIsProfileComplete(true);
           setIsLoading(false);
           return;
         }
@@ -262,21 +309,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hadSessionRef.current = Boolean(data.session?.user);
         if (data.session?.user) {
           setIsConsentLoading(true);
+          setIsPatientProfileLoading(true);
           const [loaded, consentRes] = await Promise.all([
             fetchProfile(data.session.user),
             fetchConsent(data.session.user.id),
           ]);
+          const complete = await fetchPatientProfileComplete(data.session.user.id, loaded);
           if (mounted) {
             setProfile(loaded);
             setConsent(consentRes.record);
             setConsentLoadError(consentRes.error);
+            setIsProfileComplete(complete);
             setIsConsentLoading(false);
+            setIsPatientProfileLoading(false);
           }
         } else {
           setProfile(null);
           setConsent(null);
           setConsentLoadError(null);
           setIsConsentLoading(false);
+          setIsPatientProfileLoading(false);
+          setIsProfileComplete(true);
         }
         if (mounted) setIsLoading(false);
       })
@@ -287,6 +340,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(null);
         setConsent(null);
         setIsConsentLoading(false);
+        setIsPatientProfileLoading(false);
+        setIsProfileComplete(true);
         setIsLoading(false);
       });
 
@@ -303,15 +358,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hadSessionRef.current = true;
         voluntarySignOutRef.current = false;
         setIsConsentLoading(true);
+        setIsPatientProfileLoading(true);
         void Promise.all([
           fetchProfile(nextSession.user),
           fetchConsent(nextSession.user.id),
-        ]).then(([loaded, consentRes]) => {
+        ]).then(async ([loaded, consentRes]) => {
+          const complete = await fetchPatientProfileComplete(nextSession.user.id, loaded);
           if (mounted) {
             setProfile(loaded);
             setConsent(consentRes.record);
             setConsentLoadError(consentRes.error);
+            setIsProfileComplete(complete);
             setIsConsentLoading(false);
+            setIsPatientProfileLoading(false);
           }
         });
       } else {
@@ -328,6 +387,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setConsent(null);
         setConsentLoadError(null);
         setIsConsentLoading(false);
+        setIsPatientProfileLoading(false);
+        setIsProfileComplete(true);
       }
     });
 
@@ -335,7 +396,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [fetchProfile, fetchConsent]);
+  }, [fetchProfile, fetchConsent, fetchPatientProfileComplete]);
 
   const retryConsentCheck = useCallback(async () => {
     const activeUser = session?.user;
@@ -398,12 +459,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
       fullName,
       role,
+      isMinor = false,
       doctorDetails,
     }: {
       email: string;
       password: string;
       fullName: string;
       role: PublicUserRole;
+      isMinor?: boolean;
       doctorDetails?: DoctorSignUpDetails;
     }): Promise<AuthActionResult> => {
       if (!supabase) {
@@ -418,6 +481,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const metadata: Record<string, string> = {
         full_name: fullName.trim(),
         role: safeRole,
+        is_minor: safeRole === 'patient' && isMinor ? 'true' : 'false',
       };
 
       if (safeRole === 'doctor') {
@@ -623,6 +687,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       consent,
       isConsentLoading,
       consentLoadError,
+      isPatientProfileLoading,
+      isProfileComplete,
+      markProfileComplete,
       isPasswordRecovery,
       clearPasswordRecovery,
       retryConsentCheck,
@@ -645,6 +712,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       consent,
       isConsentLoading,
       consentLoadError,
+      isPatientProfileLoading,
+      isProfileComplete,
+      markProfileComplete,
       isPasswordRecovery,
       clearPasswordRecovery,
       retryConsentCheck,

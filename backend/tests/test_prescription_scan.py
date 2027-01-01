@@ -496,7 +496,7 @@ def test_normalizes_form_prefixes_and_separate_strength_without_guessing():
                 "food_instruction": {"value": "", "confidence": 0.0},
             },
             {
-                "medicine_name": {"value": "Tab. Dolo", "confidence": 0.95},
+                "medicine_name": {"value": "Tab. FakeDolo", "confidence": 0.95},
                 "strength": {"value": "500 mg", "confidence": 0.95},
                 "timing": {"value": "1-0-1", "confidence": 0.9},
                 "food_instruction": {"value": "After food", "confidence": 0.9},
@@ -538,8 +538,8 @@ def test_normalizes_form_prefixes_and_separate_strength_without_guessing():
     assert items[5]["matched_in_checked_list"] is False
     assert items[5]["matched_ingredient"] is None
 
-    # "Tab. Dolo" + "500 mg" is NOT in brands.csv (only "Dolo 650" is) -> must NOT guess!
-    assert items[6]["check_name"] == "Dolo"
+    # "Tab. FakeDolo" + "500 mg" is not in our checked list -> must NOT guess!
+    assert items[6]["check_name"] == "FakeDolo"
     assert items[6]["matched_in_checked_list"] is False
     assert items[6]["matched_ingredient"] is None
 
@@ -570,12 +570,12 @@ def test_normalizes_form_prefixes_and_separate_strength_without_guessing():
     assert grey_resp.status_code == 200
     assert grey_resp.json()["status"] == "grey"
 
-    # Unmatched strength ("Dolo" + "500 mg") stays GREY (never guessed as Dolo 650)
+    # Unmatched strength/brand ("FakeDolo" + "500 mg") stays GREY (never guessed)
     dolo500_resp = client.post(
         "/check",
         json={
             "medicines": [
-                {"name": "Tab. Dolo", "strength": "500 mg", "confirmed": True},
+                {"name": "Tab. FakeDolo", "strength": "500 mg", "confirmed": True},
             ],
             "allergies": [],
         },
@@ -684,4 +684,70 @@ def test_uploaded_images_pdfs_and_pasted_text_are_never_stored_or_logged():
     ).read_text(encoding="utf-8")
     for forbidden in ("write_bytes(", "write_text(", "print(", "logging."):
         assert forbidden not in scanner_src
+
+
+def test_patient_name_extraction_present_absent_and_excludes_doctor_or_clinic():
+    base_medicine = [
+        {
+            "medicine_name": {"value": "Crocin", "confidence": 0.95},
+            "strength": {"value": "650 mg", "confidence": 0.92},
+            "timing": {"value": "1-0-1", "confidence": 0.9},
+            "food_instruction": {"value": "After food", "confidence": 0.9},
+        }
+    ]
+    base_doctor = {
+        "doctor_name": {"value": "Dr. Meera Kulkarni", "confidence": 0.95},
+        "clinic_name": {"value": "Pune Care Clinic", "confidence": 0.94},
+        "registration_number": {"value": "MMC-12345", "confidence": 0.9},
+        "prescription_date": {"value": "2026-03-10", "confidence": 0.9},
+        "signature_status": "present",
+    }
+
+    # 1. Present patient name is returned
+    app.state.scan_extractor = lambda _bytes, _mime: {
+        "unreadable": False,
+        "patient_name": {"value": "Smt. Sunita Deshmukh", "confidence": 0.93},
+        "medicines": base_medicine,
+        "doctor_details": base_doctor,
+    }
+    present_resp = client.post(
+        "/scan-prescription",
+        files={"file": ("rx.png", MINIMAL_PNG, "image/png")},
+    )
+    assert present_resp.status_code == 200
+    assert present_resp.json()["patient_name"] == "Smt. Sunita Deshmukh"
+
+    # 2. Absent patient name returns None
+    app.state.scan_extractor = lambda _bytes, _mime: {
+        "unreadable": False,
+        "patient_name": {"value": "", "confidence": 0.0},
+        "medicines": base_medicine,
+        "doctor_details": base_doctor,
+    }
+    absent_resp = client.post(
+        "/scan-prescription",
+        files={"file": ("rx.png", MINIMAL_PNG, "image/png")},
+    )
+    assert absent_resp.status_code == 200
+    assert absent_resp.json()["patient_name"] is None
+
+    # 3. Doctor name, clinic name, or pharmacy name must NOT be returned as patient_name
+    for non_patient in (
+        "Dr. Meera Kulkarni",
+        "Meera Kulkarni",
+        "Pune Care Clinic",
+        "Apollo Pharmacy",
+    ):
+        app.state.scan_text_extractor = lambda _text, name=non_patient: {
+            "unreadable": False,
+            "patient_name": {"value": name, "confidence": 0.9},
+            "medicines": base_medicine,
+            "doctor_details": base_doctor,
+        }
+        resp = client.post(
+            "/scan-prescription/text",
+            json={"text": f"{non_patient}\nTab. Crocin 650 mg 1-0-1"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["patient_name"] is None, f"Should not return {non_patient!r} as patient_name"
 

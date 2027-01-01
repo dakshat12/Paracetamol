@@ -96,6 +96,7 @@ class CheckRequest(BaseModel):
     medicines: list[Union[str, MedicineItemPayload]] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)
     age: int | None = Field(default=None, ge=0, le=130)
+    is_minor: bool = False
     kidney_notes: str = ""
     liver_notes: str = ""
     conditions: list[str] = Field(default_factory=list)
@@ -124,6 +125,9 @@ class ReasonResponse(BaseModel):
     source_link: str
     verified: bool
     is_example: bool = False
+    severity_level: str = ""
+    data_source: str = ""
+    last_updated: str = ""
 
 
 class FoodAlcoholCautionResponse(BaseModel):
@@ -153,6 +157,11 @@ class ResolvedMedicineResponse(BaseModel):
     ingredient: str | None
     known: bool
     confirmed: bool
+    ingredients: list[str] = Field(default_factory=list)
+    check_status: Literal["checked", "partly_checked", "not_checked"] = "not_checked"
+    status_message: str = ""
+    data_source: str = ""
+    last_updated: str = ""
 
 
 class CheckResponse(BaseModel):
@@ -162,6 +171,16 @@ class CheckResponse(BaseModel):
     resolved_medicines: list[ResolvedMedicineResponse]
     food_alcohol_cautions: list[FoodAlcoholCautionResponse] = Field(default_factory=list)
     generic_alternatives: list[GenericAlternativeResponse] = Field(default_factory=list)
+    checked_count: int = 0
+    partly_checked_count: int = 0
+    not_checked_count: int = 0
+    coverage_summary: str = ""
+
+
+class ResolveMedicineRequest(BaseModel):
+    name: str
+    strength: str = ""
+    allow_ai_fallback: bool = False
 
 
 engine = SafetyRulesEngine()
@@ -516,7 +535,25 @@ def check_medicines(payload: CheckRequest) -> CheckResponse:
         generic_alternatives=[
             GenericAlternativeResponse(**asdict(g)) for g in result.generic_alternatives
         ],
+        checked_count=result.checked_count,
+        partly_checked_count=result.partly_checked_count,
+        not_checked_count=result.not_checked_count,
+        coverage_summary=result.coverage_summary,
     )
+
+
+@app.post("/resolve-medicine")
+def resolve_medicine(payload: ResolveMedicineRequest) -> dict[str, object]:
+    return engine.resolve_medicine_with_suggestions(
+        raw_name=payload.name,
+        strength=payload.strength,
+        allow_ai_fallback=payload.allow_ai_fallback,
+    )
+
+
+@app.get("/kb-stats")
+def kb_stats() -> dict[str, object]:
+    return engine.kb.get_stats()
 
 
 @app.post("/medicine-info", response_model=MedicineInfoResponse)
@@ -549,8 +586,22 @@ class ScanPrescriptionTextRequest(BaseModel):
 
 
 def _enforce_scan_limits(request: Request) -> None:
-    client_ip = get_client_ip(request)
-    allowed, retry_after = scan_rate_limiter.check(client_ip)
+    rate_key = get_client_ip(request)
+    auth_header = request.headers.get("authorization")
+    if auth_header:
+        jwt_verifier = getattr(app.state, "report_jwt_verifier", None) or verify_supabase_jwt
+        try:
+            user_id = jwt_verifier(auth_header)
+            rate_key = f"user:{user_id}"
+        except JwtAuthError as exc:
+            if exc.status_code == 401:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Your sign-in session expired. Please sign in again.",
+                ) from exc
+            # If server-side JWT verification is not configured (5xx), fall back to IP rate limiting
+
+    allowed, retry_after = scan_rate_limiter.check(rate_key)
     if not allowed:
         raise HTTPException(
             status_code=429,

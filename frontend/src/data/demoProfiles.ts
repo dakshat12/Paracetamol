@@ -15,6 +15,7 @@ export interface PatientProfile {
   age: number;
   roleLabel: string;
   isChildManaged: boolean;
+  isMinor?: boolean;
   city: string;
   bloodGroup: string;
   weightKg: string;
@@ -47,6 +48,7 @@ export const INITIAL_DEMO_PROFILES: PatientProfile[] = [
     age: 68,
     roleLabel: 'Patient',
     isChildManaged: false,
+    isMinor: false,
     city: 'Pune',
     bloodGroup: 'B+',
     weightKg: '58 kg',
@@ -85,6 +87,7 @@ export const INITIAL_DEMO_PROFILES: PatientProfile[] = [
     age: 41,
     roleLabel: 'Caregiver',
     isChildManaged: false,
+    isMinor: false,
     city: 'Pune',
     bloodGroup: 'O+',
     weightKg: '74 kg',
@@ -113,6 +116,7 @@ export const INITIAL_DEMO_PROFILES: PatientProfile[] = [
     age: 10,
     roleLabel: 'Child (parent-managed)',
     isChildManaged: true,
+    isMinor: true,
     city: 'Pune',
     bloodGroup: 'B+',
     weightKg: '31 kg',

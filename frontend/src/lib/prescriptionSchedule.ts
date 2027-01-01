@@ -1,3 +1,39 @@
+import type { DemoDose, TimeOfDay } from '../data/demoDoses';
+
+export const DEFAULT_DOSE_SLOTS = ['08:00', '13:30', '18:30', '21:00'] as const;
+
+export const MEAL_OPTIONS = ['Before food', 'After food', 'With food', 'Any time'] as const;
+export type MealOption = (typeof MEAL_OPTIONS)[number];
+
+export const WEEKDAY_OPTIONS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+export type WeekdayKey = (typeof WEEKDAY_OPTIONS)[number];
+
+export interface MedicineScheduleData {
+  times: string[];
+  asNeeded: boolean;
+  meal: MealOption;
+  days: WeekdayKey[]; // empty = Every day
+  note: string;
+}
+
+export function getDefaultTimesForCount(count: number): string[] {
+  if (count <= 1) return ['08:00'];
+  if (count === 2) return ['08:00', '21:00'];
+  if (count === 3) return ['08:00', '13:30', '21:00'];
+  return ['08:00', '13:30', '18:30', '21:00'];
+}
+
+export function validateUniqueTimes(times: string[]): { ok: boolean; error?: string } {
+  const cleaned = times.map((t) => t.trim()).filter((t) => /^\d{2}:\d{2}$/.test(t));
+  if (cleaned.length === 0) {
+    return { ok: false, error: 'Add at least one dose time, or turn on Only when needed.' };
+  }
+  if (new Set(cleaned).size !== cleaned.length) {
+    return { ok: false, error: 'Each dose must have a different time.' };
+  }
+  return { ok: true };
+}
+
 export interface ParsedFrequency {
   tabletsPerDay: number;
   dosesPerDay: number;
@@ -104,7 +140,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
   );
   if (fourSlotMatch) {
     const slotValues = fourSlotMatch.slice(1, 5).map(parseSlotNumber);
-    const slotTimes = ['08:00', '12:00', '17:00', '21:00'];
+    const slotTimes = ['08:00', '13:30', '18:30', '21:00'];
     const times = slotTimes.filter((_, idx) => slotValues[idx] > 0);
     const total = slotValues.reduce((sum, v) => sum + v, 0);
     if (total > 0 && times.length > 0) {
@@ -123,7 +159,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
   );
   if (threeSlotMatch) {
     const slotValues = threeSlotMatch.slice(1, 4).map(parseSlotNumber);
-    const slotTimes = ['08:00', '14:00', '20:00'];
+    const slotTimes = ['08:00', '13:30', '21:00'];
     const times = slotTimes.filter((_, idx) => slotValues[idx] > 0);
     const total = slotValues.reduce((sum, v) => sum + v, 0);
     if (total > 0 && times.length > 0) {
@@ -141,7 +177,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
     return {
       tabletsPerDay: 4,
       dosesPerDay: 4,
-      defaultTimes: ['08:00', '12:00', '17:00', '21:00'],
+      defaultTimes: ['08:00', '13:30', '18:30', '21:00'],
       label: '4 times a day',
     };
   }
@@ -153,7 +189,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
     return {
       tabletsPerDay: 3,
       dosesPerDay: 3,
-      defaultTimes: ['08:00', '14:00', '20:00'],
+      defaultTimes: ['08:00', '13:30', '21:00'],
       label: '3 times a day',
     };
   }
@@ -165,7 +201,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
     return {
       tabletsPerDay: 2,
       dosesPerDay: 2,
-      defaultTimes: ['08:00', '20:00'],
+      defaultTimes: ['08:00', '21:00'],
       label: '2 times a day',
     };
   }
@@ -174,7 +210,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
     return {
       tabletsPerDay: 1,
       dosesPerDay: 1,
-      defaultTimes: ['20:00'],
+      defaultTimes: ['21:00'],
       label: 'Once at night',
     };
   }
@@ -183,7 +219,7 @@ export function parseFrequencyPerDay(timing: string): ParsedFrequency | null {
     return {
       tabletsPerDay: 1,
       dosesPerDay: 1,
-      defaultTimes: ['14:00'],
+      defaultTimes: ['13:30'],
       label: 'Once in the afternoon',
     };
   }
@@ -337,4 +373,185 @@ export function buildFollowUpBookingUrl(
     params.set('note', followUpInstructions.trim().slice(0, 140));
   }
   return `/app/appointments?${params.toString()}`;
+}
+
+function parseClockTo24h(rawToken: string): string | null {
+  const token = rawToken.trim();
+  const match12 = token.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (match12) {
+    let h = Number.parseInt(match12[1], 10);
+    const m = Number.parseInt(match12[2], 10);
+    const period = match12[3].toUpperCase();
+    if (h < 1 || h > 12 || m < 0 || m > 59) return null;
+    if (period === 'AM') {
+      h = h === 12 ? 0 : h;
+    } else {
+      h = h === 12 ? 12 : h + 12;
+    }
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const match24 = token.match(/^(\d{1,2}):(\d{2})$/);
+  if (match24) {
+    const h = Number.parseInt(match24[1], 10);
+    const m = Number.parseInt(match24[2], 10);
+    if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+export function formatMedicineScheduleNote(data: MedicineScheduleData): string {
+  const mealPart = data.meal && data.meal !== 'Any time' ? data.meal : '';
+  const notePart = data.note.trim();
+
+  if (data.asNeeded) {
+    return ['Only when needed', mealPart, notePart].filter(Boolean).join(' · ');
+  }
+
+  const validTimes = normalizeReminderTimes(data.times);
+  const remindersPart =
+    validTimes.length > 0
+      ? `Reminders: ${validTimes.map(formatReminderTime12h).join(', ')}`
+      : '';
+  const daysPart =
+    data.days.length > 0 && data.days.length < WEEKDAY_OPTIONS.length
+      ? `Days: ${data.days.join(', ')}`
+      : '';
+
+  return [remindersPart, mealPart, daysPart, notePart].filter(Boolean).join(' · ');
+}
+
+export function parseMedicineScheduleNote(scheduleNote?: string): MedicineScheduleData {
+  const raw = (scheduleNote || '').trim();
+  if (!raw) {
+    return { times: [], asNeeded: false, meal: 'Any time', days: [], note: '' };
+  }
+
+  const asNeeded = /\b(only when needed|as needed|when needed|sos|prn)\b/i.test(raw);
+  const parts = raw
+    .split(/\s*·\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const times: string[] = [];
+  const days: WeekdayKey[] = [];
+  let meal: MealOption = 'Any time';
+  const remainingNotes: string[] = [];
+
+  for (const part of parts) {
+    if (/^only when needed$/i.test(part)) {
+      continue;
+    }
+    const remMatch = part.match(/^Reminders:\s*(.+)$/i);
+    if (remMatch) {
+      for (const token of remMatch[1].split(',')) {
+        const parsed = parseClockTo24h(token);
+        if (parsed) times.push(parsed);
+      }
+      continue;
+    }
+    const daysMatch = part.match(/^Days:\s*(.+)$/i);
+    if (daysMatch) {
+      for (const token of daysMatch[1].split(',')) {
+        const cleaned = token.trim();
+        const matchedDay = WEEKDAY_OPTIONS.find(
+          (d) => d.toLowerCase() === cleaned.toLowerCase(),
+        );
+        if (matchedDay && !days.includes(matchedDay)) {
+          days.push(matchedDay);
+        }
+      }
+      continue;
+    }
+    const matchedMeal = MEAL_OPTIONS.find((m) => m.toLowerCase() === part.toLowerCase());
+    if (matchedMeal) {
+      meal = matchedMeal;
+      continue;
+    }
+    remainingNotes.push(part);
+  }
+
+  return {
+    times: asNeeded ? [] : normalizeReminderTimes(times),
+    asNeeded,
+    meal,
+    days: asNeeded ? [] : days,
+    note: remainingNotes.join(' · '),
+  };
+}
+
+export function medicineNeedsTime(scheduleNote?: string): boolean {
+  const parsed = parseMedicineScheduleNote(scheduleNote);
+  return !parsed.asNeeded && parsed.times.length === 0;
+}
+
+const JS_DAY_TO_WEEKDAY: WeekdayKey[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export function doesScheduleApplyToDate(days: WeekdayKey[], dateKey: string): boolean {
+  if (days.length === 0 || days.length >= WEEKDAY_OPTIONS.length) return true;
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return true;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  if (Number.isNaN(dt.getTime())) return true;
+  const dayKey = JS_DAY_TO_WEEKDAY[dt.getDay()];
+  return days.includes(dayKey);
+}
+
+function timeOfDayFromMinutes(minutes: number): TimeOfDay {
+  if (minutes < 12 * 60) return 'morning';
+  if (minutes < 17 * 60) return 'afternoon';
+  if (minutes < 20 * 60 + 30) return 'evening';
+  return 'night';
+}
+
+export interface ScheduledMedicineSource {
+  id: string;
+  name: string;
+  scheduleNote?: string;
+  resolvedIngredient?: string | null;
+  purpose?: string;
+}
+
+/**
+ * Single reusable dose builder: converts a saved medicine's structured scheduleNote
+ * into Today's DemoDose entries for the given dateKey.
+ * Medicines that are "Only when needed" or have no times set return [].
+ */
+export function buildScheduledDosesForMedicine(
+  med: ScheduledMedicineSource,
+  profileId: string,
+  dateKey: string,
+): DemoDose[] {
+  const parsed = parseMedicineScheduleNote(med.scheduleNote);
+  if (parsed.asNeeded || parsed.times.length === 0) {
+    return [];
+  }
+  if (!doesScheduleApplyToDate(parsed.days, dateKey)) {
+    return [];
+  }
+
+  const foodInstruction =
+    [parsed.meal !== 'Any time' ? parsed.meal : '', parsed.note]
+      .filter(Boolean)
+      .join(' · ') || 'As prescribed by your doctor';
+
+  return parsed.times.map((hhmm) => {
+    const [hStr, mStr] = hhmm.split(':');
+    const scheduledMinutes = Number.parseInt(hStr, 10) * 60 + Number.parseInt(mStr, 10);
+    const timeOfDay = timeOfDayFromMinutes(scheduledMinutes);
+    return {
+      id: parsed.times.length === 1 ? med.id : `${med.id}__${hhmm}`,
+      profileId,
+      timeOfDay,
+      timeLabel: formatReminderTime12h(hhmm),
+      scheduledMinutes,
+      medicineName: med.name,
+      purpose: med.purpose,
+      doseDetail: med.resolvedIngredient
+        ? `Active ingredient: ${med.resolvedIngredient}`
+        : 'Saved medicine',
+      foodInstruction,
+      pillShape: timeOfDay === 'morning' || timeOfDay === 'afternoon' ? 'round-white' : 'oval-cream',
+    };
+  });
 }
