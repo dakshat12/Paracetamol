@@ -138,7 +138,6 @@ export const HEALTH_DATA_STORAGE_KEYS: readonly string[] = [
   'paracetamol.demo.insurance.claims.v1',
   'paracetamol.demo.vitals.v1',
   'paracetamol.demo.inventory.v1',
-  'paracetamol.demo.childStickers.v1',
 ];
 
 export function clearHealthStorageOnSignOut(

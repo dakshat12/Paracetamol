@@ -34,9 +34,31 @@ import {
   REMINDER_SETTINGS_EVENT,
   REMINDER_SHOW_MED_NAMES_KEY,
 } from '../lib/reminderScheduler';
+import { useAuth } from '../context/AuthContext';
+import {
+  DEFAULT_REMINDER_TIMEZONE,
+  getFriendlyNotificationLabel,
+  getFriendlyNotificationStatus,
+  getSavedReminderTimezone,
+  isIosSafariNotStandalone,
+  saveReminderTimezone,
+  showReliableSystemNotification,
+  subscribeDeviceToWebPush,
+  updatePushPreferences,
+} from '../lib/pushNotifications';
+
+const COMMON_TIMEZONES = [
+  { value: 'Asia/Kolkata', label: 'India (IST · Asia/Kolkata)' },
+  { value: 'Asia/Dubai', label: 'UAE (Asia/Dubai)' },
+  { value: 'Asia/Singapore', label: 'Singapore (Asia/Singapore)' },
+  { value: 'Europe/London', label: 'UK (Europe/London)' },
+  { value: 'America/New_York', label: 'US Eastern (America/New_York)' },
+  { value: 'America/Los_Angeles', label: 'US Pacific (America/Los_Angeles)' },
+];
 
 export function OfflineAndRemindersPage() {
   const { activeProfile, isSignedInMode } = useDemoFamily();
+  const { user, session } = useAuth();
   const { todayDateKey, getTodayStatesForProfile } = useDoseLogs();
   const isDemo = !isSignedInMode;
 
@@ -60,6 +82,9 @@ export function OfflineAndRemindersPage() {
       return false;
     }
   });
+  const [reminderTimezone, setReminderTimezone] = useState<string>(() =>
+    getSavedReminderTimezone(),
+  );
   const [doctorVisitReminders, setDoctorVisitReminders] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(REMINDER_DOCTOR_VISITS_KEY);
@@ -69,6 +94,9 @@ export function OfflineAndRemindersPage() {
     }
   });
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const iosNeedsHomeScreen = useMemo(() => isIosSafariNotStandalone(), []);
+  const friendlyStatus = getFriendlyNotificationStatus();
+  const friendlyStatusLabel = getFriendlyNotificationLabel(friendlyStatus);
 
   const notifyReminderSettingsChanged = () => {
     window.dispatchEvent(new Event(REMINDER_SETTINGS_EVENT));
@@ -162,10 +190,16 @@ export function OfflineAndRemindersPage() {
 
   const handleEnableNotifications = async () => {
     setNotifFeedback(null);
+    if (iosNeedsHomeScreen) {
+      setNotifFeedback(
+        'On iPhone/iPad Safari, tap the Share button and choose "Add to Home Screen", then open Paracetamol from your Home Screen to enable push notifications.',
+      );
+      return;
+    }
     if (typeof Notification === 'undefined') {
       setNotifState('unsupported');
       setNotifFeedback(
-        'This browser does not support web notifications. Use the Calendar (.ics) export on Reports for native phone alarms.',
+        'This browser does not support web notifications. In-app reminders and the Due now banner on Today still work automatically.',
       );
       return;
     }
@@ -181,16 +215,22 @@ export function OfflineAndRemindersPage() {
         }
         setNotifEnabled(true);
         notifyReminderSettingsChanged();
+        const pushRes = await subscribeDeviceToWebPush({
+          userId: user?.id ?? null,
+          accessToken: session?.access_token ?? null,
+          hideMedicineNames: !showMedNamesInNotifs,
+          timezone: reminderTimezone || DEFAULT_REMINDER_TIMEZONE,
+        });
         setNotifFeedback(
-          'Dose notifications are turned on while this app stays open. Try the test button below.',
+          `${pushRes.message} Try "Send test notification" below to verify.`,
         );
       } else if (permission === 'denied') {
         setNotifEnabled(false);
         setNotifFeedback(
-          'Notifications were blocked by the browser. You can change this in your browser site settings anytime.',
+          'Notifications are Blocked in your browser settings. Your in-app Due now banner and Notification Center still work without permission.',
         );
       } else {
-        setNotifFeedback('Permission was dismissed. No notifications will be shown.');
+        setNotifFeedback('Permission was dismissed. No system notifications will be shown.');
       }
     } catch {
       setNotifFeedback('Could not request notification permission in this browser.');
@@ -205,7 +245,13 @@ export function OfflineAndRemindersPage() {
     }
     setNotifEnabled(false);
     notifyReminderSettingsChanged();
-    setNotifFeedback('In-app dose notifications paused.');
+    void updatePushPreferences({
+      userId: user?.id ?? null,
+      hideMedicineNames: !showMedNamesInNotifs,
+      timezone: reminderTimezone || DEFAULT_REMINDER_TIMEZONE,
+      enabled: false,
+    });
+    setNotifFeedback('System notifications paused. In-app reminders on Today stay active.');
   };
 
   const handleToggleShowMedNames = () => {
@@ -217,7 +263,24 @@ export function OfflineAndRemindersPage() {
         // Ignore
       }
       notifyReminderSettingsChanged();
+      void updatePushPreferences({
+        userId: user?.id ?? null,
+        hideMedicineNames: !next,
+        timezone: reminderTimezone || DEFAULT_REMINDER_TIMEZONE,
+        enabled: notifEnabled,
+      });
       return next;
+    });
+  };
+
+  const handleTimezoneChange = (nextTz: string) => {
+    setReminderTimezone(nextTz);
+    saveReminderTimezone(nextTz);
+    void updatePushPreferences({
+      userId: user?.id ?? null,
+      hideMedicineNames: !showMedNamesInNotifs,
+      timezone: nextTz,
+      enabled: notifEnabled,
     });
   };
 
@@ -234,31 +297,44 @@ export function OfflineAndRemindersPage() {
     });
   };
 
-  const handleSendTestNotification = () => {
+  const handleSendTestNotification = async () => {
     setNotifFeedback(null);
+    if (iosNeedsHomeScreen) {
+      setNotifFeedback(
+        'On iPhone Safari, add Paracetamol to your Home Screen first, then open it from there to test notifications.',
+      );
+      return;
+    }
     if (typeof Notification === 'undefined') {
       setNotifFeedback('This browser does not support web notifications.');
       return;
     }
     if (Notification.permission !== 'granted') {
-      setNotifFeedback('Enable dose notifications first, then press Send test notification.');
+      setNotifFeedback('Tap "Enable dose notifications" first, then press Send test notification.');
       return;
     }
-    try {
-      const sampleMed = nextPendingDose?.medicineName || activeProfile.medicines[0]?.name || 'Dolo 650';
-      const demoPrefix = isDemo ? '[Demo data] ' : '';
-      const notifBody = showMedNamesInNotifs
-        ? `${activeProfile.shortName}: Time for ${sampleMed}. Information only, not medical advice.`
-        : 'Time for your medicine. Open Paracetamol to view your schedule.';
-      new Notification(`${demoPrefix}Paracetamol test reminder`, {
-        body: notifBody,
-        tag: 'paracetamol-test-reminder',
-      });
-      setNotifFeedback('Test notification sent. Check your device notification area.');
-    } catch {
-      setNotifFeedback(
-        'Your browser blocked creating a direct notification. On iPhone, add Paracetamol to your Home Screen first.',
-      );
+    const sampleMed = nextPendingDose?.medicineName || activeProfile.medicines[0]?.name || 'Dolo 650';
+    const sampleTime = nextPendingDose?.timeLabel || '8:00 AM';
+    const demoPrefix = isDemo ? '[Demo] ' : '';
+    const title = showMedNamesInNotifs
+      ? `${demoPrefix}Time for ${sampleMed}`
+      : `${demoPrefix}Time for your ${sampleTime} medicines`;
+    const body = showMedNamesInNotifs
+      ? `${activeProfile.shortName}: Scheduled for ${sampleTime}. Tap Taken or Snooze 10 min.`
+      : 'Open Paracetamol to view your scheduled medicines.';
+
+    const res = await showReliableSystemNotification({
+      title,
+      body,
+      tag: 'paracetamol-test-reminder',
+      url: '/app/today',
+      includeActions: true,
+    });
+
+    if (res.ok) {
+      setNotifFeedback('Test notification sent! Check your device notification tray.');
+    } else {
+      setNotifFeedback(res.error || 'Could not display test notification.');
     }
   };
 
@@ -318,27 +394,58 @@ export function OfflineAndRemindersPage() {
         aria-labelledby="notifications-heading"
         className="rounded-[28px] border border-border-subtle bg-card p-6 sm:p-8 space-y-5"
       >
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 type-caption font-bold text-primary">
-            <Bell className="h-4 w-4" aria-hidden="true" />
-            <span>Browser dose notifications</span>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 type-caption font-bold text-primary">
+              <Bell className="h-4 w-4" aria-hidden="true" />
+              <span>Dose notifications</span>
+            </div>
+            <span
+              className={[
+                'inline-flex items-center rounded-full px-3 py-1 type-caption font-bold',
+                friendlyStatus === 'allowed'
+                  ? 'bg-safe-bg text-safe-fg'
+                  : friendlyStatus === 'blocked'
+                    ? 'bg-danger-bg text-danger-fg'
+                    : 'bg-caution-bg text-caution-fg',
+              ].join(' ')}
+            >
+              Status: {friendlyStatusLabel}
+            </span>
           </div>
           <h2 id="notifications-heading" className="type-heading text-ink">
             Gentle reminders when a dose is due
           </h2>
           <p className="max-w-[62ch] type-body text-ink">
-            Before we ask your browser for permission: Paracetamol uses local browser notifications
-            to remind you when a scheduled dose is due while this tab is open. No notification
-            server or push account is used.
+            Before we ask your browser for permission: Paracetamol sends a gentle notification at
+            your exact saved dose times with quick <strong>Taken</strong> and{' '}
+            <strong>Snooze 10 min</strong> buttons. Even without browser push permission, your
+            in-app <strong>Due now</strong> banner and Notification Center always show due doses.
           </p>
+
+          {iosNeedsHomeScreen && (
+            <div
+              role="note"
+              className="max-w-[62ch] rounded-[18px] border border-primary/35 bg-subtle p-4 space-y-1.5"
+            >
+              <p className="type-body font-bold text-ink">
+                iPhone / iPad Safari: Add Paracetamol to your Home Screen first
+              </p>
+              <p className="type-caption text-ink">
+                Apple Safari only allows web push notifications for Home Screen web apps. Tap the{' '}
+                <strong>Share</strong> button at the bottom of Safari, choose{' '}
+                <strong>Add to Home Screen</strong>, and open Paracetamol from your Home Screen to
+                enable notifications.
+              </p>
+            </div>
+          )}
+
           <p className="max-w-[62ch] rounded-[16px] border border-border-subtle bg-canvas p-4 type-caption text-muted">
-            <strong>Honest limit:</strong> If you completely close your browser, web timers stop. On
-            iPhone Safari, notifications require adding Paracetamol to your Home Screen (iOS 16.4+)
-            and do not wake a closed app. For reliable phone alarms even when closed, download the{' '}
+            <strong>Backup option:</strong> You can also download the{' '}
             <Link to="/app/reports#calendar-export" className="font-bold text-primary underline">
               .ics calendar schedule
-            </Link>
-            .
+            </Link>{' '}
+            for native phone calendar alarms.
           </p>
         </div>
 
@@ -366,14 +473,14 @@ export function OfflineAndRemindersPage() {
 
           <button
             type="button"
-            onClick={handleSendTestNotification}
+            onClick={() => void handleSendTestNotification()}
             className="inline-flex min-h-[52px] items-center justify-center rounded-full border border-border-subtle bg-canvas px-5 type-body font-bold text-ink hover:bg-subtle"
           >
             Send test notification
           </button>
 
           <span className="type-caption text-muted">
-            Permission status: <strong className="capitalize text-ink">{notifState}</strong>
+            Permission: <strong className="text-ink">{friendlyStatusLabel}</strong>
           </span>
         </div>
 
@@ -395,26 +502,54 @@ export function OfflineAndRemindersPage() {
         <div className="space-y-3 border-t border-border-subtle pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-subtle bg-canvas p-4">
             <div className="min-w-0 flex-1 space-y-0.5">
+              <label htmlFor="reminder-timezone-select" className="block type-body font-bold text-ink">
+                Reminder timezone
+              </label>
+              <p className="type-caption text-muted">
+                Saved dose times (HH:MM) fire in this timezone — defaults to Asia/Kolkata (IST),
+                never UTC.
+              </p>
+            </div>
+            <select
+              id="reminder-timezone-select"
+              value={reminderTimezone}
+              onChange={(e) => handleTimezoneChange(e.target.value)}
+              className="min-h-[48px] rounded-[14px] border border-border-subtle bg-card px-3.5 type-caption font-bold text-ink"
+            >
+              {!COMMON_TIMEZONES.some((tz) => tz.value === reminderTimezone) && (
+                <option value={reminderTimezone}>{reminderTimezone}</option>
+              )}
+              {COMMON_TIMEZONES.map((tz) => (
+                <option key={tz.value} value={tz.value}>
+                  {tz.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-border-subtle bg-canvas p-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <p className="type-body font-bold text-ink">
-                Show medicine names in notifications
+                Hide medicine names on lock screen
               </p>
               <p className="type-caption text-muted">
-                Off by default for privacy. When off, notifications say Time for your medicine.
+                On by default for privacy. When on, notifications say &ldquo;Time for your 8:00 AM
+                medicines&rdquo;.
               </p>
             </div>
             <button
               type="button"
               role="switch"
-              aria-checked={showMedNamesInNotifs}
+              aria-checked={!showMedNamesInNotifs}
               onClick={handleToggleShowMedNames}
               className={[
                 'inline-flex min-h-[48px] min-w-[84px] items-center justify-center rounded-full px-4 type-caption font-bold transition-colors',
-                showMedNamesInNotifs
+                !showMedNamesInNotifs
                   ? 'bg-primary text-on-primary'
                   : 'border border-border-subtle bg-card text-ink',
               ].join(' ')}
             >
-              {showMedNamesInNotifs ? 'On' : 'Off'}
+              {!showMedNamesInNotifs ? 'Hidden' : 'Shown'}
             </button>
           </div>
 

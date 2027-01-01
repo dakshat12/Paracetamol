@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Bell, Check, Clock, Video, X } from 'lucide-react';
 import { SidebarNav } from './SidebarNav';
 import { BottomTabBar } from './BottomTabBar';
@@ -15,13 +15,25 @@ import { useAppSettings } from '../../context/AppSettingsContext';
 import { useReminders } from '../../hooks/useReminders';
 
 export function AppShell() {
+  const { pathname } = useLocation();
   const { announcement } = useAppSettings();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notifCenterOpen, setNotifCenterOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchOpen(false);
+    setNotifCenterOpen(false);
+  }, [pathname]);
   const {
     activeReminders,
+    notificationCenterItems,
+    unreadCount,
+    markAllRead,
     dismissReminder,
     handleTakeDose,
     handleSnoozeDose,
+    handleTakeDoseById,
+    handleSnoozeDoseById,
     handleJoinVisit,
   } = useReminders();
 
@@ -73,7 +85,94 @@ export function AppShell() {
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <div className="print:hidden">
-          <UtilityBar variant="app" onOpenSearch={() => setSearchOpen(true)} />
+          <UtilityBar
+            variant="app"
+            onOpenSearch={() => setSearchOpen(true)}
+            notificationUnreadCount={unreadCount}
+            onToggleNotificationCenter={() => {
+              setNotifCenterOpen((prev) => {
+                const next = !prev;
+                if (next) markAllRead();
+                return next;
+              });
+            }}
+          />
+          {notifCenterOpen && (
+            <section
+              role="region"
+              aria-label="Notification center"
+              className="mx-auto mt-2 w-full max-w-[1144px] px-3 sm:px-6"
+            >
+              <div className="rounded-[24px] border border-border-subtle bg-card p-4 sm:p-5 shadow-[0_12px_32px_rgba(11,79,92,0.16)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+                  <div className="flex items-center gap-2">
+                    <Bell className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <h2 className="type-heading text-ink">Notification center</h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to="/app/offline"
+                      onClick={() => setNotifCenterOpen(false)}
+                      className="inline-flex min-h-[40px] items-center rounded-full border border-border-subtle bg-canvas px-3.5 type-caption font-bold text-primary no-underline hover:bg-subtle"
+                    >
+                      Reminder settings
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setNotifCenterOpen(false)}
+                      aria-label="Close notification center"
+                      className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full border border-border-subtle bg-canvas text-ink hover:bg-subtle"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {notificationCenterItems.length === 0 ? (
+                  <p className="py-2 type-body text-muted">
+                    No doses are due right now. Due reminders always appear here even without
+                    browser push permission.
+                  </p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {notificationCenterItems.map((entry) => (
+                      <li
+                        key={entry.id}
+                        className="flex flex-col gap-3 rounded-[18px] border border-border-subtle bg-canvas p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <p className="type-caption font-bold text-primary">
+                            {entry.title} · {entry.timeLabel}
+                          </p>
+                          <p className="type-body font-bold text-ink">{entry.body}</p>
+                        </div>
+                        {entry.doseId && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleTakeDoseById(entry.doseId!)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-4 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                            >
+                              <Check className="h-4 w-4" aria-hidden="true" />
+                              <span>Taken</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSnoozeDoseById(entry.doseId!)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border-subtle bg-card px-4 type-caption font-bold text-ink hover:bg-subtle"
+                            >
+                              <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
+                              <span>Snooze 10 min</span>
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
           <GuestSampleBanner />
           <OfflineBanner />
           <SessionStatusBanner />
@@ -114,7 +213,7 @@ export function AppShell() {
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border-subtle bg-canvas px-4 type-caption font-bold text-ink hover:bg-subtle"
                       >
                         <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
-                        <span>Snooze 15 min</span>
+                        <span>Snooze 10 min</span>
                       </button>
                     )}
                     {reminder.actions.includes('join') && reminder.joinUrl && (

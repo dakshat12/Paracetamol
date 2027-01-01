@@ -287,7 +287,7 @@ export function PrivacyPage() {
               Download a JSON file containing only your own rows: profile, consent record, health
               profile, saved medicines, dose logs and dose history, vitals logs, medicine inventory,
               insurance policies (last 4 characters only) and claims, family alerts, child profiles,
-              child routine stickers, family links, sharing requests, appointments, and doctor view
+              family links, sharing requests, appointments, and doctor view
               logs.
             </p>
             <button
@@ -313,8 +313,8 @@ export function PrivacyPage() {
               <p className="max-w-[62ch] type-body text-ink">
                 This permanently deletes all of your rows from every Paracetamol table (health
                 profile details, medicines, dose logs and dose history, vitals logs, medicine
-                inventory, insurance policies and claims, family alerts, child profiles and
-                stickers, family invites and links, appointments, sharing requests, view logs, and
+                inventory, insurance policies and claims, family alerts, child profiles,
+                family invites and links, appointments, sharing requests, view logs, and
                 consent record) and clears any local offline snapshot and cached history before
                 signing you out.
               </p>

@@ -24,6 +24,7 @@ import {
 import { triggerFileDownload } from '../lib/reportsExport';
 import { NOTIFICATION_PREF_STORAGE_KEY } from '../lib/remindersAndOffline';
 import { REMINDER_SETTINGS_EVENT } from '../lib/reminderScheduler';
+import { showReliableSystemNotification } from '../lib/pushNotifications';
 
 interface PatientAppointmentRow {
   id: string;
@@ -333,16 +334,20 @@ export function AppointmentsPage() {
     }
   };
 
-  const handleTestAppointmentReminder = () => {
+  const handleTestAppointmentReminder = async () => {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
       setReminderNotice('Enable browser notifications first to send a test reminder.');
       return;
     }
-    new Notification('Paracetamol appointment reminder', {
+    const res = await showReliableSystemNotification({
+      title: 'Paracetamol appointment reminder',
       body: 'Test reminder: check your upcoming visit details and Jitsi link in Paracetamol.',
       tag: 'paracetamol-appt-test',
+      url: '/app/appointments',
     });
-    setReminderNotice('Sent a test appointment notification.');
+    setReminderNotice(
+      res.ok ? 'Sent a test appointment notification.' : res.error || 'Could not send test notification.',
+    );
   };
 
   const headerSummary: HeaderSummaryItem[] = [

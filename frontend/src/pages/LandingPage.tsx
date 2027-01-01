@@ -332,7 +332,7 @@ export function LandingPage() {
                 </h2>
                 <p className="type-body text-muted">
                   Adults choose what to share, caregivers see missed doses after 60 minutes, and
-                  parents manage child routines.
+                  parents manage child profiles.
                 </p>
               </div>
 
@@ -351,7 +351,7 @@ export function LandingPage() {
               </Link>
             </div>
 
-            {/* Authentic family photos paired with caregiver & child-routine context */}
+            {/* Authentic family photos paired with caregiver & parent-managed child context */}
             <div className="grid gap-6 md:grid-cols-12">
               <figure
                 data-drawn={familyReveal.visible ? 'true' : 'false'}
@@ -388,9 +388,9 @@ export function LandingPage() {
                   />
                 </div>
                 <figcaption className="px-3 pb-2 pt-4 text-left">
-                  <p className="type-body font-bold text-ink">Parent-managed child routines</p>
+                  <p className="type-body font-bold text-ink">Parent-managed child care</p>
                   <p className="mt-1 type-caption text-muted">
-                    Children see simple daily steps while parents keep medicines locked.
+                    Parents manage schedules and keep medicines locked for younger family members.
                   </p>
                 </figcaption>
               </figure>

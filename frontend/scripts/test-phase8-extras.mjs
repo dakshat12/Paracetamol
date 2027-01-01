@@ -127,16 +127,6 @@ test('insurance stores ONLY the last 4 characters of a policy number and links t
   assert.match(pageSrc, /Store only the last 4 characters/i);
 });
 
-test('child routine view has big pictures and gentle stickers and cannot edit medicines', () => {
-  const childSrc = readFileSync(path.join(FRONTEND_ROOT, 'src/pages/ChildRoutinePage.tsx'), 'utf-8');
-  assert.match(childSrc, /TimeOfDayBigPicture/);
-  assert.match(childSrc, /GentleStickerSvg/);
-  assert.match(childSrc, /A child cannot add, edit, or delete medicines/i);
-  assert.doesNotMatch(childSrc, /addMedicineToActiveProfile/);
-  assert.doesNotMatch(childSrc, /removeMedicineFromActiveProfile/);
-  assert.doesNotMatch(childSrc, /\.from\(['"]medicines['"]\)/);
-});
-
 test('high-contrast mode is wired in tokens, CSS, AppSettingsContext, and UtilitySheets', () => {
   const tokensCss = readFileSync(path.join(FRONTEND_ROOT, 'src/styles/tokens.css'), 'utf-8');
   assert.match(tokensCss, /:root\[data-contrast='high'\]/);

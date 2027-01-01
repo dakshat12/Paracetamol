@@ -9,6 +9,7 @@ import { AppShell } from './components/layout/AppShell';
 import { AppErrorBoundary } from './components/layout/AppErrorBoundary';
 import { GlobalChatbotWidget } from './components/chat/GlobalChatbotWidget';
 import { UiLanguageBridge } from './components/layout/UiLanguageBridge';
+import { RouteScrollManager } from './components/layout/RouteScrollManager';
 import {
   AdminGuard,
   DoctorGuard,
@@ -38,7 +39,6 @@ import { TestingPage } from './pages/TestingPage';
 import { VitalsPage } from './pages/VitalsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { InsurancePage } from './pages/InsurancePage';
-import { ChildRoutinePage } from './pages/ChildRoutinePage';
 import { EducationHubPage } from './pages/EducationHubPage';
 import { HistoryPage } from './pages/HistoryPage';
 
@@ -52,6 +52,7 @@ export function App() {
               <DoseLogProvider>
                 <PageSpeechProvider>
                 <BrowserRouter>
+                <RouteScrollManager />
                 <UiLanguageBridge />
                 <Routes>
                   <Route path="/" element={<LandingPage />} />
@@ -83,7 +84,7 @@ export function App() {
                       <Route path="vitals" element={<VitalsPage />} />
                       <Route path="inventory" element={<InventoryPage />} />
                       <Route path="insurance" element={<InsurancePage />} />
-                      <Route path="child-routine" element={<ChildRoutinePage />} />
+                      <Route path="child-routine" element={<Navigate to="/app/today" replace />} />
                       <Route path="learn" element={<EducationHubPage />} />
                       <Route path="learn/:slug" element={<EducationHubPage />} />
                       {import.meta.env.DEV && <Route path="testing" element={<TestingPage />} />}

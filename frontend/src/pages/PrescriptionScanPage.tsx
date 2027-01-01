@@ -4,16 +4,20 @@ import {
   AlertTriangle,
   Calculator,
   Calendar,
+  Camera,
   Check,
   Clock,
   FileImage,
   FileText,
   HelpCircle,
+  Loader2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { preprocessPrescriptionFile } from '../lib/imagePreprocess';
 import { useDemoFamily } from '../context/DemoFamilyContext';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
@@ -36,9 +40,7 @@ import {
   stripFormPrefix,
 } from '../lib/prescriptionSchedule';
 import {
-  SCAN_ALLOWED_MIME_TYPES,
   SCAN_FAILURE_MESSAGE,
-  SCAN_MAX_FILE_BYTES,
   SCAN_MAX_PASTED_TEXT_CHARS,
   checkMedicinesSafety,
   scanPrescriptionFile,
@@ -254,22 +256,6 @@ function safetyPalette(status: SafetyStatus | ReasonSeverity) {
   };
 }
 
-function isAllowedUploadFile(file: File): boolean {
-  if (
-    SCAN_ALLOWED_MIME_TYPES.includes(file.type as (typeof SCAN_ALLOWED_MIME_TYPES)[number])
-  ) {
-    return true;
-  }
-  const lowered = file.name.toLowerCase();
-  return (
-    lowered.endsWith('.jpg') ||
-    lowered.endsWith('.jpeg') ||
-    lowered.endsWith('.png') ||
-    lowered.endsWith('.webp') ||
-    lowered.endsWith('.pdf')
-  );
-}
-
 const PERSON_NAME_TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'shri', 'smt']);
 
 type PatientNameMatchStatus = 'match' | 'mismatch' | 'missing';
@@ -314,9 +300,16 @@ function comparePatientNameToPerson(
   return 'mismatch';
 }
 
+const SCAN_PROGRESS_STEPS = [
+  'Checking image',
+  'Finding text',
+  'Reading',
+  'Organizing',
+] as const;
+
 export function PrescriptionScanPage() {
   const { activeProfile, isSignedInMode, addMedicineToActiveProfile } = useDemoFamily();
-  const { session, profile, handleSessionExpired } = useAuth();
+  const { session, profile } = useAuth();
   const { language } = useAppSettings();
   const t = getTranslation(language);
   const tpw = t.medicalReports.prescriptionWarnings;
@@ -327,8 +320,13 @@ export function PrescriptionScanPage() {
   const [inputMode, setInputMode] = useState<InputMode>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preprocessNote, setPreprocessNote] = useState<string | null>(null);
+  const [isPreprocessing, setIsPreprocessing] = useState(false);
   const [pastedText, setPastedText] = useState('');
   const [isScanning, setIsScanning] = useState(false);
+  const [scanStepIndex, setScanStepIndex] = useState(0);
+  const [isScannerWaking, setIsScannerWaking] = useState(false);
+  const [allowAiVisionFallback, setAllowAiVisionFallback] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
@@ -391,106 +389,131 @@ export function PrescriptionScanPage() {
     setSavedFollowUp(null);
   };
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
+    // Reset input value so re-selecting the same photo works and never stalls
+    event.target.value = '';
     setScanError(null);
+    setPreprocessNote(null);
     resetReviewState();
 
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      setPreviewUrl(null);
-    }
-
     if (!file) {
-      setSelectedFile(null);
       return;
     }
 
-    if (!isAllowedUploadFile(file)) {
-      setSelectedFile(null);
-      setScanError('Only JPG, PNG, WebP images and PDF files are supported.');
-      return;
-    }
+    setIsPreprocessing(true);
+    try {
+      const processed = await preprocessPrescriptionFile(file);
+      if (!processed.ok || !processed.file) {
+        setScanError(processed.error || 'Could not process this file. Please try another photo.');
+        return;
+      }
 
-    if (file.size > SCAN_MAX_FILE_BYTES) {
-      setSelectedFile(null);
-      setScanError(
-        'File is too large. Please upload a JPG, PNG, WebP, or PDF file under 5 MB.',
-      );
-      return;
-    }
-
-    setSelectedFile(file);
-    if (file.type.startsWith('image/')) {
-      setPreviewUrl(URL.createObjectURL(file));
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      setSelectedFile(processed.file);
+      setPreviewUrl(processed.previewUrl ?? null);
+      if (processed.wasHeicPassThrough) {
+        setPreprocessNote('HEIC photo selected — will be converted securely on the server.');
+      } else if (processed.wasCompressed) {
+        setPreprocessNote(
+          `Prepared for upload: ${(processed.processedBytes / 1024).toFixed(0)} KB${
+            processed.width && processed.height ? ` (${processed.width}×${processed.height} px)` : ''
+          }`,
+        );
+      }
+    } catch {
+      setScanError('Could not read that photo. Please try again with a clear JPG, PNG, WebP, or HEIC image.');
+    } finally {
+      setIsPreprocessing(false);
     }
   };
 
   const handleScanUpload = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || isScanning) return;
     setIsScanning(true);
+    setIsScannerWaking(false);
+    setScanStepIndex(0);
     setScanError(null);
     resetReviewState();
 
-    const res = await scanPrescriptionFile(selectedFile, {
-      accessToken: isSignedInMode ? session?.access_token ?? null : null,
-    });
-    setIsScanning(false);
+    // Advance visual analysis steps while waiting so the screen never looks frozen
+    const stepTimer1 = window.setTimeout(() => setScanStepIndex((s) => Math.max(s, 1)), 900);
+    const stepTimer2 = window.setTimeout(() => setScanStepIndex((s) => Math.max(s, 2)), 2400);
 
-    if (!res.ok || res.items.length === 0) {
-      if (res.errorKind === 'auth' && isSignedInMode) {
-        void handleSessionExpired();
+    try {
+      const res = await scanPrescriptionFile(selectedFile, {
+        accessToken: isSignedInMode ? session?.access_token ?? null : null,
+        allowAiVisionFallback,
+        onWakingUp: () => setIsScannerWaking(true),
+        onStepChange: (idx) => setScanStepIndex((prev) => Math.max(prev, idx)),
+      });
+
+      if (!res.ok || res.items.length === 0) {
+        // Keep the user's selected image and preview; never reload or kick the user off the page
+        setScanError(res.error || SCAN_FAILURE_MESSAGE);
+        return;
       }
-      setScanError(res.error || SCAN_FAILURE_MESSAGE);
-      return;
-    }
 
-    setDetectedPatientName(res.patient_name ?? '');
-    setPatientNameOverrideConfirmed(false);
-    setReviewItems(buildReviewItems(res.items));
-    setDocMeta(
-      buildDoctorAndFollowUp(
-        res.doctor_details,
-        res.follow_up,
-        res.unsigned_or_unclear,
-        res.review_reasons,
-      ),
-    );
+      setDetectedPatientName(res.patient_name ?? '');
+      setPatientNameOverrideConfirmed(false);
+      setReviewItems(buildReviewItems(res.items));
+      setDocMeta(
+        buildDoctorAndFollowUp(
+          res.doctor_details,
+          res.follow_up,
+          res.unsigned_or_unclear,
+          res.review_reasons,
+        ),
+      );
+    } catch {
+      setScanError('Something went wrong while reading this prescription. Tap Try again or type the medicine.');
+    } finally {
+      window.clearTimeout(stepTimer1);
+      window.clearTimeout(stepTimer2);
+      setIsScanning(false);
+      setIsScannerWaking(false);
+    }
   };
 
   const handleScanPastedText = async () => {
-    if (!pastedText.trim()) {
-      setScanError('Please paste prescription text before reading.');
+    if (!pastedText.trim() || isScanning) {
+      if (!pastedText.trim()) setScanError('Please paste prescription text before reading.');
       return;
     }
     setIsScanning(true);
+    setIsScannerWaking(false);
+    setScanStepIndex(2);
     setScanError(null);
     resetReviewState();
 
-    const res = await scanPrescriptionText(pastedText, {
-      accessToken: isSignedInMode ? session?.access_token ?? null : null,
-    });
-    setIsScanning(false);
+    try {
+      const res = await scanPrescriptionText(pastedText, {
+        accessToken: isSignedInMode ? session?.access_token ?? null : null,
+      });
 
-    if (!res.ok || res.items.length === 0) {
-      if (res.errorKind === 'auth' && isSignedInMode) {
-        void handleSessionExpired();
+      if (!res.ok || res.items.length === 0) {
+        setScanError(res.error || SCAN_FAILURE_MESSAGE);
+        return;
       }
-      setScanError(res.error || SCAN_FAILURE_MESSAGE);
-      return;
-    }
 
-    setDetectedPatientName(res.patient_name ?? '');
-    setPatientNameOverrideConfirmed(false);
-    setReviewItems(buildReviewItems(res.items));
-    setDocMeta(
-      buildDoctorAndFollowUp(
-        res.doctor_details,
-        res.follow_up,
-        res.unsigned_or_unclear,
-        res.review_reasons,
-      ),
-    );
+      setDetectedPatientName(res.patient_name ?? '');
+      setPatientNameOverrideConfirmed(false);
+      setReviewItems(buildReviewItems(res.items));
+      setDocMeta(
+        buildDoctorAndFollowUp(
+          res.doctor_details,
+          res.follow_up,
+          res.unsigned_or_unclear,
+          res.review_reasons,
+        ),
+      );
+    } catch {
+      setScanError('Could not read the pasted text right now. Please tap Try again.');
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const updateFieldValue = (itemId: string, key: MedFieldKey, nextValue: string) => {
@@ -916,35 +939,68 @@ export function PrescriptionScanPage() {
 
             {inputMode === 'file' ? (
               <div className="space-y-4">
-                <div>
+                <div className="flex flex-wrap gap-3">
+                  <label
+                    htmlFor="rx-camera-input"
+                    className="inline-flex min-h-[52px] cursor-pointer items-center gap-2 rounded-full bg-primary px-5 type-body font-bold text-on-primary hover:bg-primary-hover"
+                  >
+                    <Camera className="h-5 w-5" aria-hidden="true" />
+                    <span>Take a photo</span>
+                  </label>
+                  <input
+                    id="rx-camera-input"
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => void handleFileChange(e)}
+                    className="sr-only"
+                  />
+
                   <label
                     htmlFor="rx-file-input"
                     className="inline-flex min-h-[52px] cursor-pointer items-center gap-2 rounded-full border border-border-subtle bg-canvas px-5 type-body font-bold text-ink hover:bg-subtle"
                   >
                     <FileImage className="h-5 w-5 text-primary" aria-hidden="true" />
                     <span>
-                      {selectedFile ? 'Choose another file' : 'Choose JPG, PNG, WebP, or PDF'}
+                      {selectedFile ? 'Choose another file' : 'Upload from gallery or PDF'}
                     </span>
                   </label>
                   <input
                     id="rx-file-input"
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
-                    onChange={handleFileChange}
+                    accept="image/jpeg,image/png,image/webp,application/pdf,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"
+                    onChange={(e) => void handleFileChange(e)}
                     className="sr-only"
                   />
                 </div>
 
-                {selectedFile && (
+                <p className="type-caption text-muted">
+                  Supports JPG, PNG, WebP, HEIC, and PDF. Large photos are automatically rotated
+                  and resized before upload. Your image is sent over HTTPS only and deleted
+                  immediately after scanning.
+                </p>
+
+                {isPreprocessing && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-3 rounded-[18px] border border-primary/30 bg-subtle px-4 py-3 type-caption font-bold text-ink"
+                  >
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+                    <span>Preparing your photo (correcting rotation and resizing)...</span>
+                  </div>
+                )}
+
+                {selectedFile && !isPreprocessing && (
                   <div className="flex flex-wrap items-center gap-4 rounded-[20px] border border-border-subtle bg-canvas p-4">
                     {previewUrl ? (
                       <img
                         src={previewUrl}
-                        alt="Selected sample prescription preview"
-                        className="h-24 w-24 rounded-[14px] border border-border-subtle object-cover"
+                        alt="Selected prescription preview"
+                        className="h-28 w-28 rounded-[14px] border border-border-subtle object-cover"
                       />
                     ) : (
-                      <div className="flex h-24 w-24 items-center justify-center rounded-[14px] border border-border-subtle bg-subtle text-primary">
+                      <div className="flex h-28 w-28 items-center justify-center rounded-[14px] border border-border-subtle bg-subtle text-primary">
                         <FileText className="h-9 w-9" aria-hidden="true" />
                       </div>
                     )}
@@ -952,23 +1008,82 @@ export function PrescriptionScanPage() {
                       <p className="type-body font-bold text-ink">{selectedFile.name}</p>
                       <p className="type-caption text-muted">
                         {(selectedFile.size / 1024).toFixed(0)} KB ·{' '}
-                        {selectedFile.type || 'Unknown type (checked on server)'}
+                        {selectedFile.type || 'Checked on server'}
                       </p>
+                      {preprocessNote && (
+                        <p className="type-caption font-bold text-primary">{preprocessNote}</p>
+                      )}
                     </div>
                   </div>
                 )}
+
+                <label className="flex min-h-[48px] cursor-pointer items-start gap-3 rounded-[16px] border border-border-subtle bg-canvas px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allowAiVisionFallback}
+                    onChange={(e) => setAllowAiVisionFallback(e.target.checked)}
+                    className="mt-1 h-4 w-4 accent-[#087F83]"
+                  />
+                  <span className="type-caption text-ink">
+                    <strong>Optional AI vision assist (opt-in):</strong> Allow AI vision help for
+                    hard-to-read handwriting. Always requires your manual review and never decides
+                    safety status.
+                  </span>
+                </label>
 
                 <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
                     onClick={() => void handleScanUpload()}
-                    disabled={!selectedFile || isScanning}
+                    disabled={!selectedFile || isScanning || isPreprocessing}
                     className="inline-flex min-h-[56px] items-center gap-2 rounded-full bg-primary px-6 type-body font-bold text-on-primary hover:bg-primary-hover disabled:opacity-50"
                   >
-                    <Upload className="h-5 w-5" aria-hidden="true" />
-                    <span>{isScanning ? 'Reading prescription...' : 'Read prescription'}</span>
+                    {isScanning ? (
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Upload className="h-5 w-5" aria-hidden="true" />
+                    )}
+                    <span>{isScanning ? 'Analyzing prescription...' : 'Read prescription'}</span>
                   </button>
                 </div>
+
+                {isScanning && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-[20px] border border-primary/35 bg-subtle p-4 space-y-3"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden="true" />
+                      <p className="type-body font-bold text-ink">
+                        {isScannerWaking
+                          ? 'Waking up the scanner (free-tier cold start)... retrying once automatically.'
+                          : 'Analyzing prescription...'}
+                      </p>
+                    </div>
+                    <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {SCAN_PROGRESS_STEPS.map((stepLabel, idx) => {
+                        const isDone = idx < scanStepIndex;
+                        const isCurrent = idx === scanStepIndex;
+                        return (
+                          <li
+                            key={stepLabel}
+                            className={[
+                              'rounded-[12px] border px-3 py-2 text-center type-caption font-bold',
+                              isDone
+                                ? 'border-safe-fg/35 bg-safe-bg text-safe-fg'
+                                : isCurrent
+                                  ? 'border-primary bg-card text-primary'
+                                  : 'border-border-subtle bg-canvas text-muted',
+                            ].join(' ')}
+                          >
+                            {idx + 1}. {stepLabel}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-4">
@@ -1014,16 +1129,30 @@ export function PrescriptionScanPage() {
                   <div className="space-y-1">
                     <p className="type-body font-bold">{scanError}</p>
                     <p className="type-caption text-ink">
-                      Paracetamol never guesses unclear medicine names. Nothing was saved.
+                      Your photo was kept above — nothing was saved or lost. You can try again or
+                      type the medicine manually.
                     </p>
                   </div>
                 </div>
-                <Link
-                  to="/app/medicines"
-                  className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary no-underline hover:bg-primary-hover"
-                >
-                  Type the medicine
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedFile && inputMode === 'file' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleScanUpload()}
+                      disabled={isScanning}
+                      className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full border border-primary/40 bg-card px-5 type-caption font-bold text-primary hover:bg-subtle disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                      <span>Try again</span>
+                    </button>
+                  )}
+                  <Link
+                    to="/app/medicines"
+                    className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary no-underline hover:bg-primary-hover"
+                  >
+                    Type the medicine
+                  </Link>
+                </div>
               </div>
             )}
           </section>
@@ -1104,11 +1233,28 @@ export function PrescriptionScanPage() {
                     Check every line against your prescription
                   </h2>
                   <p className="max-w-[64ch] type-caption text-muted">
-                    Every extracted item is shown for review regardless of AI confidence, because
-                    model confidence scores are only rough guesses. Blank or unclear fields are
-                    highlighted below. Nothing is saved until you confirm.
+                    <strong>Disclaimer:</strong> This scan can make mistakes. Always confirm every
+                    medicine name, strength, and reminder time with your paper prescription, doctor,
+                    or pharmacist. Unmatched medicines are saved as <strong>Not checked</strong> and
+                    are never presented as safe.
                   </p>
                 </div>
+
+                {previewUrl && (
+                  <div className="flex items-center gap-3 rounded-[18px] border border-border-subtle bg-card p-2.5">
+                    <img
+                      src={previewUrl}
+                      alt="Original prescription thumbnail for side-by-side comparison"
+                      className="h-24 w-24 rounded-[12px] border border-border-subtle object-cover"
+                    />
+                    <div className="max-w-[160px] space-y-1">
+                      <p className="type-caption font-bold text-ink">Original photo</p>
+                      <p className="text-[12px] text-muted">
+                        Compare each extracted line beside your image before saving.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -1497,7 +1643,7 @@ export function PrescriptionScanPage() {
                               ? `Matched in checked list · ${item.matchedIngredient}`
                               : item.checkNameManuallyEdited
                                 ? 'Edited · will be checked as entered'
-                                : 'Unmatched · will stay grey (never guessed)'}
+                                : 'Not checked · Unmatched · will stay grey (never guessed)'}
                           </span>
                         </div>
                         <p className="text-[14px] text-muted">

@@ -143,6 +143,7 @@ export function TodayPage() {
   const {
     doses,
     logs,
+    appMinutes,
     todayDateKey,
     appClockLabel,
     getTodayStatesForProfile,
@@ -228,6 +229,16 @@ export function TodayPage() {
     () => getTodayStatesForProfile(activeProfile.id),
     [getTodayStatesForProfile, activeProfile.id],
   );
+
+  // In-app fallback: doses currently due right now (works even without push permission)
+  const dueNowStates = useMemo(() => {
+    if (!isViewingToday) return [];
+    return profileStates.filter((state) => {
+      if (state.status !== 'pending' && state.status !== 'snoozed') return false;
+      const diff = appMinutes - state.dose.scheduledMinutes;
+      return diff >= 0 && diff < 120;
+    });
+  }, [isViewingToday, profileStates, appMinutes]);
 
   const medicinesNeedingTime = useMemo(() => {
     const scheduledNames = new Set(
@@ -604,29 +615,65 @@ export function TodayPage() {
 
       <div className="two-col-layout">
         <div className="min-w-0 space-y-6">
+          {/* Persistent "Due now" in-app fallback banner (always works without push permission) */}
+          {dueNowStates.length > 0 && (
+            <section
+              role="region"
+              aria-label="Medicines due now"
+              className="rounded-[24px] border-2 border-primary/45 bg-card p-5 shadow-[0_10px_28px_rgba(8,127,131,0.12)] space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full bg-primary/12 px-3 py-1 type-caption font-bold text-primary">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                  <span>Due now · {dueNowStates.length} medicine{dueNowStates.length === 1 ? '' : 's'}</span>
+                </span>
+                <Link
+                  to="/app/offline"
+                  className="type-caption font-bold text-primary underline"
+                >
+                  Notification settings
+                </Link>
+              </div>
+              <ul className="space-y-2.5">
+                {dueNowStates.map((state) => (
+                  <li
+                    key={`due-now-${state.dose.id}`}
+                    className="flex flex-col gap-3 rounded-[18px] border border-border-subtle bg-canvas p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="type-body font-bold text-ink">{state.dose.medicineName}</p>
+                      <p className="type-caption text-muted">
+                        {state.dose.timeLabel} · {state.dose.foodInstruction}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleAction(state.dose, 'taken')}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-4 type-caption font-bold text-on-primary hover:bg-primary-hover"
+                      >
+                        <Check className="h-4 w-4" aria-hidden="true" />
+                        <span>Taken</span>
+                      </button>
+                      {state.canSnooze && (
+                        <button
+                          type="button"
+                          onClick={() => handleAction(state.dose, 'snoozed')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border-subtle bg-card px-4 type-caption font-bold text-ink hover:bg-subtle"
+                        >
+                          <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
+                          <span>Snooze 10 min</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {/* Patient card */}
           <PatientSummaryCard />
-
-      {activeProfile.isChildManaged && (
-        <section
-          aria-label="Simple child routine view"
-          className="flex flex-wrap items-center justify-between gap-4 rounded-[28px] border border-border-subtle bg-subtle p-5 sm:p-6"
-        >
-          <div className="space-y-1">
-            <h2 className="type-heading text-ink">Simple view for {activeProfile.shortName}</h2>
-            <p className="max-w-[56ch] type-caption text-muted">
-              Big pictures and gentle stickers for daily routine. Medicines stay locked so a child
-              cannot edit them.
-            </p>
-          </div>
-          <Link
-            to="/app/child-routine"
-            className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-primary px-5 type-caption font-bold text-on-primary no-underline hover:bg-primary-hover"
-          >
-            Open child routine view
-          </Link>
-        </section>
-      )}
 
       {/* Live safety banner synced with POST /check */}
       {safetyBanner && (

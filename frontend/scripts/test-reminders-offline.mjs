@@ -137,12 +137,14 @@ test('wa.me and sms: links format phone numbers and prewritten caregiver message
 
 test('service worker config enforces NetworkOnly for Supabase, /check, /chat, and /scan-prescription', () => {
   const cfg = fs.readFileSync(viteConfigPath, 'utf-8');
+  const swPath = path.resolve(__dirname, '../src/sw.ts');
+  const swSrc = fs.existsSync(swPath) ? fs.readFileSync(swPath, 'utf-8') : cfg;
   assert.ok(cfg.includes('VitePWA'));
-  assert.ok(cfg.includes('supabase\\.co'));
-  assert.ok(cfg.includes('scan-prescription'));
-  assert.ok(cfg.includes("handler: 'NetworkOnly'"));
+  assert.ok(swSrc.includes('supabase\\.co'));
+  assert.ok(swSrc.includes('scan-prescription'));
+  assert.ok(swSrc.includes('NetworkOnly'));
   // Never cache dynamic API calls with CacheFirst / StaleWhileRevalidate / NetworkFirst
-  assert.equal(/CacheFirst|StaleWhileRevalidate|NetworkFirst/.test(cfg), false);
+  assert.equal(/CacheFirst|StaleWhileRevalidate|NetworkFirst/.test(swSrc), false);
 });
 
 test('sign-out and Delete my data clear offline snapshot, and offline safety never shows stale results', () => {
@@ -151,8 +153,13 @@ test('sign-out and Delete my data clear offline snapshot, and offline safety nev
   const safetySrc = fs.readFileSync(safetyContextPath, 'utf-8');
   const bannerSrc = fs.readFileSync(offlineBannerPath, 'utf-8');
 
-  assert.ok(authSrc.includes('clearOfflineSnapshot()'));
-  assert.ok(privacySrc.includes('clearOfflineSnapshot()'));
+  assert.ok(
+    authSrc.includes('clearHealthStorageOnSignOut()') || authSrc.includes('clearOfflineSnapshot()'),
+  );
+  assert.ok(
+    privacySrc.includes('clearHealthStorageOnSignOut()') ||
+      privacySrc.includes('clearOfflineSnapshot()'),
+  );
   assert.ok(safetySrc.includes('buildOfflineGreySafetyResult'));
   assert.ok(safetySrc.includes("window.addEventListener('offline'"));
   assert.ok(bannerSrc.includes('Offline: last updated at'));

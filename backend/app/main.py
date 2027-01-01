@@ -48,6 +48,19 @@ from app.report_analyzer import (
     verify_supabase_jwt,
 )
 from app.warning_signs import check_warning_signs
+from app.push_notifications import (
+    PushSubscriptionPayload,
+    PushTestPayload,
+    PushUnsubscribePayload,
+    StoredSubscription,
+    build_push_notification_payload,
+    dispatch_due_reminders,
+    get_vapid_config,
+    in_memory_push_store,
+    is_vapid_configured,
+    send_web_push,
+    verify_cron_secret,
+)
 
 load_backend_env()
 http_logger = configure_safe_logging()
@@ -263,6 +276,8 @@ def parse_cors_settings(
 
     origin_regex: str | None = raw_regex or None
     if not origins and not origin_regex:
+        if _is_truthy_env(source.get("RENDER")):
+            origins = ["https://paracetamol-teal.vercel.app"]
         origin_regex = DEFAULT_LOCALHOST_ORIGIN_REGEX
     elif raw_allowed and not raw_cors_allowed and not origin_regex:
         # Team preview ALLOWED_ORIGINS keeps localhost working alongside shared preview origins
@@ -768,3 +783,121 @@ def health_chat_stream(request: Request, payload: ChatRequest) -> StreamingRespo
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# =====================================================================
+# Web Push & Scheduled Dose Reminders
+# =====================================================================
+
+
+@app.get("/push/vapid-public-key")
+def push_vapid_public_key() -> dict[str, object]:
+    public_key, _, _ = get_vapid_config()
+    return {
+        "configured": is_vapid_configured(),
+        "public_key": public_key or None,
+    }
+
+
+@app.post("/push/subscribe")
+def push_subscribe(request: Request, payload: PushSubscriptionPayload) -> dict[str, object]:
+    jwt_verifier = getattr(app.state, "report_jwt_verifier", None) or verify_supabase_jwt
+    user_id = "guest"
+    auth_header = request.headers.get("authorization")
+    if auth_header:
+        try:
+            user_id = jwt_verifier(auth_header)
+        except JwtAuthError as exc:
+            if exc.status_code == 401:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Your sign-in session expired. Please sign in again.",
+                ) from exc
+
+    in_memory_push_store.upsert(
+        StoredSubscription(
+            user_id=user_id,
+            device_id=payload.device_id,
+            endpoint=payload.endpoint,
+            p256dh=payload.p256dh,
+            auth=payload.auth,
+            timezone=payload.timezone,
+            hide_medicine_names=payload.hide_medicine_names,
+            enabled=payload.enabled,
+            user_agent=payload.user_agent,
+        )
+    )
+    return {"ok": True, "vapid_configured": is_vapid_configured()}
+
+
+@app.post("/push/unsubscribe")
+def push_unsubscribe(request: Request, payload: PushUnsubscribePayload) -> dict[str, object]:
+    jwt_verifier = getattr(app.state, "report_jwt_verifier", None) or verify_supabase_jwt
+    user_id = "guest"
+    auth_header = request.headers.get("authorization")
+    if auth_header:
+        try:
+            user_id = jwt_verifier(auth_header)
+        except JwtAuthError:
+            pass
+    in_memory_push_store.remove(user_id, payload.endpoint)
+    return {"ok": True}
+
+
+@app.post("/push/test")
+def push_send_test(request: Request, payload: PushTestPayload) -> dict[str, object]:
+    if not is_vapid_configured():
+        return {
+            "ok": False,
+            "vapid_configured": False,
+            "detail": "Server Web Push VAPID keys are not configured yet. Using local browser notification fallback.",
+        }
+
+    jwt_verifier = getattr(app.state, "report_jwt_verifier", None) or verify_supabase_jwt
+    user_id = "guest"
+    auth_header = request.headers.get("authorization")
+    if auth_header:
+        try:
+            user_id = jwt_verifier(auth_header)
+        except JwtAuthError as exc:
+            if exc.status_code == 401:
+                raise HTTPException(status_code=401, detail="Session expired.") from exc
+
+    subs = in_memory_push_store.list_for_user(user_id)
+    if payload.endpoint:
+        subs = [s for s in subs if s.endpoint == payload.endpoint] or subs
+    if not subs:
+        return {
+            "ok": False,
+            "vapid_configured": True,
+            "detail": "No active push subscription found on the server for this device yet.",
+        }
+
+    test_msg = build_push_notification_payload(
+        medicine_names=["Test reminder"],
+        time_hhmm="08:00",
+        dose_id="test-dose",
+        hide_medicine_names=payload.hide_medicine_names,
+    )
+    ok, _, err = send_web_push(subs[0], test_msg)
+    return {"ok": ok, "vapid_configured": True, "detail": err or "Test push sent."}
+
+
+@app.post("/reminders/send-due")
+def send_due_reminders(request: Request) -> dict[str, object]:
+    """Secured cron endpoint called every minute by an external cron job."""
+    cron_header = request.headers.get("x-cron-secret") or request.headers.get("authorization")
+    if not verify_cron_secret(cron_header):
+        raise HTTPException(status_code=401, detail="Unauthorized cron request.")
+
+    summary = dispatch_due_reminders()
+    return {
+        "ok": True,
+        "checked_subscriptions": summary.checked_subscriptions,
+        "sent": summary.sent,
+        "skipped_duplicate": summary.skipped_duplicate,
+        "failed": summary.failed,
+        "removed_expired": summary.removed_expired,
+        "vapid_configured": summary.vapid_configured,
+        "warnings": summary.warnings,
+    }

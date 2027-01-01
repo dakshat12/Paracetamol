@@ -21,3 +21,12 @@ export const API_BASE_URL: string = resolveApiBaseUrl({
   viteApiBaseUrl: import.meta.env.VITE_API_BASE_URL as string | undefined,
   isDev: Boolean(import.meta.env.DEV),
 });
+
+/**
+ * Optional dedicated HIRES-SORT OCR microservice URL (e.g. Hugging Face Spaces,
+ * Render, Railway, or Cloud Run). Set VITE_OCR_SERVICE_URL in Vercel / .env.local.
+ * When unset, falls back to API_BASE_URL.
+ */
+export const OCR_SERVICE_URL: string = (
+  (import.meta.env.VITE_OCR_SERVICE_URL as string | undefined)?.trim().replace(/\/+$/, '') || ''
+);

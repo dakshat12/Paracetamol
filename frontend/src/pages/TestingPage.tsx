@@ -302,8 +302,8 @@ export function TestingPage() {
               <li>
                 • Vitals log with trend charts (no interpretation), medicine inventory with refill
                 thresholds and plain outbound pharmacy links, insurance policy (last 4 characters
-                only) and claim tracker with official scheme links, parent-managed child routine
-                view with gentle stickers, high-contrast mode, family sharing flags for vitals and
+                only) and claim tracker with official scheme links, high-contrast mode, family
+                sharing flags for vitals and
                 alerts, and a 6-guide health education hub in English, Hindi, and Marathi.
               </li>
             </ul>

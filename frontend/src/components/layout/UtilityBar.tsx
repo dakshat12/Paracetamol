@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Bell,
   Globe,
   HelpCircle,
   LogOut,
@@ -11,7 +12,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { LANGUAGE_OPTIONS, useAppSettings } from '../../context/AppSettingsContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDemoFamily } from '../../context/DemoFamilyContext';
@@ -21,20 +22,35 @@ interface UtilityBarProps {
   showBrand?: boolean;
   variant?: 'app' | 'landing';
   onOpenSearch?: () => void;
+  notificationUnreadCount?: number;
+  onToggleNotificationCenter?: () => void;
 }
 
 export function UtilityBar({
   showBrand = false,
   variant = 'app',
   onOpenSearch,
+  notificationUnreadCount = 0,
+  onToggleNotificationCenter,
 }: UtilityBarProps) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { language, openLanguage, openHelp, openEmergency } = useAppSettings();
   const { user, role, isDoctorDemo, signOut } = useAuth();
   const { isSignedInMode } = useDemoFamily();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const menuDialogRef = useRef<HTMLDivElement | null>(null);
+  const closingFromNavRef = useRef(false);
+
+  // Close mobile menu sheet automatically when route changes
+  useEffect(() => {
+    if (menuOpen) {
+      closingFromNavRef.current = true;
+      setMenuOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   const currentLang =
     LANGUAGE_OPTIONS.find((item) => item.code === language) ?? LANGUAGE_OPTIONS[0];
@@ -90,7 +106,11 @@ export function UtilityBar({
       window.clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      menuTriggerRef.current?.focus();
+      if (closingFromNavRef.current) {
+        closingFromNavRef.current = false;
+      } else {
+        menuTriggerRef.current?.focus();
+      }
     };
   }, [menuOpen]);
 
@@ -146,6 +166,27 @@ export function UtilityBar({
           role="toolbar"
           aria-label="Mobile quick controls"
         >
+          {isPatientAppShell && onToggleNotificationCenter && (
+            <button
+              type="button"
+              onClick={onToggleNotificationCenter}
+              aria-label={
+                notificationUnreadCount > 0
+                  ? `Notifications (${notificationUnreadCount} due)`
+                  : 'Notifications'
+              }
+              className="relative inline-flex h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border-subtle bg-card px-2 text-ink hover:bg-subtle"
+            >
+              <Bell className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+              {notificationUnreadCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-danger-fg px-1 text-[11px] font-bold text-white">
+                  {notificationUnreadCount > 9 ? '9+' : notificationUnreadCount}
+                </span>
+              )}
+              <span className="sr-only">Notifications</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openLanguage}
@@ -225,6 +266,27 @@ export function UtilityBar({
             >
               <Search className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <span>Search</span>
+            </button>
+          )}
+
+          {isPatientAppShell && onToggleNotificationCenter && (
+            <button
+              type="button"
+              onClick={onToggleNotificationCenter}
+              aria-label={
+                notificationUnreadCount > 0
+                  ? `Notifications (${notificationUnreadCount} due)`
+                  : 'Notifications'
+              }
+              className={`${quietBtnClass} relative`}
+            >
+              <Bell className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>Alerts</span>
+              {notificationUnreadCount > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-danger-fg px-1.5 text-[11px] font-bold text-white">
+                  {notificationUnreadCount > 9 ? '9+' : notificationUnreadCount}
+                </span>
+              )}
             </button>
           )}
 
@@ -340,7 +402,10 @@ export function UtilityBar({
               {isPatientAppShell && (
                 <Link
                   to={isDoctor ? '/doctor/profile' : '/app/profile'}
-                  onClick={() => setMenuOpen(false)}
+                  onClick={() => {
+                    closingFromNavRef.current = true;
+                    setMenuOpen(false);
+                  }}
                   className={mobileSheetItemClass}
                 >
                   <User className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
@@ -350,7 +415,10 @@ export function UtilityBar({
 
               <Link
                 to="/"
-                onClick={() => setMenuOpen(false)}
+                onClick={() => {
+                  closingFromNavRef.current = true;
+                  setMenuOpen(false);
+                }}
                 className={mobileSheetItemClass}
               >
                 <ArrowUpRight className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />

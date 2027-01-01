@@ -331,14 +331,31 @@ export function getDueReminders(params: {
 export async function deliverWebSystemNotification(reminder: DueReminder): Promise<void> {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 
+  const options: NotificationOptions & {
+    actions?: Array<{ action: string; title: string }>;
+  } = {
+    body: reminder.notificationBody,
+    tag: reminder.id,
+    icon: '/pwa-192.png',
+    badge: '/pwa-192.png',
+    data: {
+      url: '/app/today',
+      doseId: reminder.doseId || '',
+    },
+  };
+
+  if (reminder.actions.includes('take') || reminder.actions.includes('snooze')) {
+    options.actions = [
+      { action: 'taken', title: 'Taken' },
+      { action: 'snooze', title: 'Snooze 10 min' },
+    ];
+  }
+
   try {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(reminder.notificationTitle, {
-          body: reminder.notificationBody,
-          tag: reminder.id,
-        });
+        await reg.showNotification(reminder.notificationTitle, options);
         return;
       }
     }
@@ -347,10 +364,16 @@ export async function deliverWebSystemNotification(reminder: DueReminder): Promi
   }
 
   try {
-    new Notification(reminder.notificationTitle, {
-      body: reminder.notificationBody,
-      tag: reminder.id,
-    });
+    const { actions: _ignored, ...directOptions } = options;
+    const notif = new Notification(reminder.notificationTitle, directOptions);
+    notif.onclick = () => {
+      if (typeof window !== 'undefined') {
+        window.focus();
+        if (window.location.pathname !== '/app/today') {
+          window.location.assign('/app/today');
+        }
+      }
+    };
   } catch {
     // Browser blocked direct Notification constructor (e.g. Android Chrome without SW)
   }

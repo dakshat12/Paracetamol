@@ -1,4 +1,4 @@
-import { API_BASE_URL } from './apiConfig';
+import { API_BASE_URL, OCR_SERVICE_URL } from './apiConfig';
 
 export type SafetyStatus = 'red' | 'yellow' | 'green' | 'grey';
 export type ReasonSeverity = 'red' | 'yellow' | 'grey';
@@ -398,12 +398,14 @@ export async function lookupMedicineIngredient(
   };
 }
 
-export const SCAN_MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const SCAN_MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB (after client-side compression to <= 1.5 MB)
 export const SCAN_MAX_PASTED_TEXT_CHARS = 8000;
 export const SCAN_ALLOWED_MIME_TYPES = [
   'image/jpeg',
   'image/png',
   'image/webp',
+  'image/heic',
+  'image/heif',
   'application/pdf',
 ] as const;
 export const SCAN_FAILURE_MESSAGE = 'We could not read this. Please type the medicine';
@@ -462,6 +464,9 @@ export interface ScanPrescriptionResponse {
 
 export interface ScanRequestOptions {
   accessToken?: string | null;
+  onWakingUp?: () => void;
+  onStepChange?: (stepIndex: number) => void;
+  allowAiVisionFallback?: boolean;
 }
 
 function emptyScannedField(): ScannedField {
@@ -650,51 +655,214 @@ async function buildHttpScanError(
   return buildScanErrorResponse(detail || SCAN_FAILURE_MESSAGE, sourceType, 0.75, 'read_failed');
 }
 
+interface OcrServiceParsedMedicine {
+  raw_line?: string;
+  medicine_name?: string;
+  check_name?: string;
+  strength?: string;
+  timing?: string;
+  suggested_times?: string[];
+  food_instruction?: string;
+  duration?: string;
+  confidence?: number;
+  low_confidence?: boolean;
+  matched_in_checked_list?: boolean;
+  matched_ingredient?: string | null;
+  check_status?: string;
+}
+
+interface OcrServiceResponse {
+  ok?: boolean;
+  error?: string | null;
+  lines?: Array<{ text: string; confidence: number; low_confidence?: boolean }>;
+  text?: string;
+  parsed_medicines?: OcrServiceParsedMedicine[];
+  quality?: { blur_score?: number; skew_angle?: number; blank?: boolean; is_blurry?: boolean };
+  warnings?: string[];
+  disclaimer?: string;
+}
+
+function adaptOcrServiceResponse(raw: OcrServiceResponse): ScanPrescriptionResponse {
+  if (!raw || !raw.ok) {
+    return buildScanErrorResponse(
+      raw?.error ||
+        (raw?.quality?.blank
+          ? 'No text found. Please photograph a clear prescription page.'
+          : SCAN_FAILURE_MESSAGE),
+      'image',
+    );
+  }
+
+  const parsedMeds = Array.isArray(raw.parsed_medicines) ? raw.parsed_medicines : [];
+  const fallbackLines = Array.isArray(raw.lines) ? raw.lines : [];
+
+  const items: ScannedMedicineItem[] =
+    parsedMeds.length > 0
+      ? parsedMeds.map((med) => {
+          const conf = typeof med.confidence === 'number' ? med.confidence : 0.5;
+          const isLow = Boolean(med.low_confidence) || conf < 0.75;
+          return {
+            medicine_name: {
+              value: (med.medicine_name || '').trim(),
+              confidence: conf,
+              low_confidence: isLow || !(med.medicine_name || '').trim(),
+            },
+            strength: {
+              value: (med.strength || '').trim(),
+              confidence: (med.strength || '').trim() ? conf : 0,
+              low_confidence: isLow || !(med.strength || '').trim(),
+            },
+            timing: {
+              value: (med.timing || '').trim(),
+              confidence: (med.timing || '').trim() ? conf : 0,
+              low_confidence: isLow || !(med.timing || '').trim(),
+            },
+            food_instruction: {
+              value: (med.food_instruction || '').trim(),
+              confidence: (med.food_instruction || '').trim() ? conf : 0,
+              low_confidence: isLow || !(med.food_instruction || '').trim(),
+            },
+            duration: {
+              value: (med.duration || '').trim(),
+              confidence: (med.duration || '').trim() ? conf : 0,
+              low_confidence: isLow || !(med.duration || '').trim(),
+            },
+            quantity: emptyScannedField(),
+            check_name: (med.check_name || med.medicine_name || '').trim(),
+            matched_in_checked_list: Boolean(med.matched_in_checked_list),
+            matched_ingredient: med.matched_ingredient ?? null,
+            needs_review: true,
+          };
+        })
+      : fallbackLines.slice(0, 10).map((line) => ({
+          medicine_name: {
+            value: line.text.trim(),
+            confidence: line.confidence ?? 0.5,
+            low_confidence: true,
+          },
+          strength: emptyScannedField(),
+          timing: emptyScannedField(),
+          food_instruction: emptyScannedField(),
+          duration: emptyScannedField(),
+          quantity: emptyScannedField(),
+          check_name: line.text.trim(),
+          matched_in_checked_list: false,
+          matched_ingredient: null,
+          needs_review: true,
+        }));
+
+  if (items.length === 0) {
+    return buildScanErrorResponse(
+      raw.warnings?.[0] || 'No medicines could be read clearly. Please retake or type the medicine.',
+      'image',
+    );
+  }
+
+  return {
+    ok: true,
+    error: null,
+    low_confidence_threshold: 0.75,
+    patient_name: null,
+    items,
+    doctor_details: emptyDoctorDetails('image'),
+    follow_up: emptyFollowUp(),
+    review_label: 'Needs review',
+    unsigned_or_unclear: true,
+    review_reasons: Array.isArray(raw.warnings) ? raw.warnings : [],
+    source_type: 'image',
+    note:
+      raw.disclaimer ||
+      'This scan can make mistakes. Always confirm with your prescription, doctor, or pharmacist.',
+  };
+}
+
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  onWakingUp?: () => void,
+): Promise<Response> {
+  const attempt = async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  try {
+    const first = await attempt();
+    if (first.status === 502 || first.status === 503 || first.status === 504) {
+      onWakingUp?.();
+      await new Promise((r) => window.setTimeout(r, 2500));
+      return await attempt();
+    }
+    return first;
+  } catch {
+    // Retry once in case a free-tier container was waking up
+    onWakingUp?.();
+    await new Promise((r) => window.setTimeout(r, 2500));
+    return await attempt();
+  }
+}
+
 export async function scanPrescriptionFile(
   file: File,
   options?: ScanRequestOptions,
 ): Promise<ScanPrescriptionResponse> {
   const sourceType: 'image' | 'pdf' = file.type === 'application/pdf' ? 'pdf' : 'image';
-  const formData = new FormData();
-  formData.append('file', file);
+  const useDedicatedOcr = Boolean(OCR_SERVICE_URL) && sourceType === 'image' && !options?.allowAiVisionFallback;
+
+  const buildForm = () => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return fd;
+  };
 
   const headers: Record<string, string> = {};
-  if (options?.accessToken) {
+  if (!useDedicatedOcr && options?.accessToken) {
     headers.Authorization = `Bearer ${options.accessToken}`;
   }
 
-  const controller = new AbortController();
-  let timedOut = false;
-  const timeoutId = window.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, 60000);
+  const targetUrl = useDedicatedOcr
+    ? `${OCR_SERVICE_URL}/scan`
+    : `${API_BASE_URL}/scan-prescription`;
 
   try {
-    const response = await fetch(`${API_BASE_URL}/scan-prescription`, {
-      method: 'POST',
-      headers,
-      body: formData,
-      signal: controller.signal,
-    });
+    options?.onStepChange?.(1);
+    const response = await fetchWithColdStartRetry(
+      targetUrl,
+      {
+        method: 'POST',
+        headers,
+        body: buildForm(),
+      },
+      60000,
+      options?.onWakingUp,
+    );
+
+    options?.onStepChange?.(3);
 
     if (!response.ok) {
       return await buildHttpScanError(response, sourceType);
+    }
+
+    if (useDedicatedOcr) {
+      const ocrData = (await response.json()) as OcrServiceResponse;
+      return adaptOcrServiceResponse(ocrData);
     }
 
     const data = (await response.json()) as Partial<ScanPrescriptionResponse>;
     return normalizeScanResponse(data, sourceType);
   } catch {
     return buildScanErrorResponse(
-      timedOut
-        ? 'The scan service is waking up or the connection is slow. Please wait a few seconds and try again, or type the medicine.'
-        : 'The scan service is waking up or unreachable right now. Please wait a few seconds and try again, or type the medicine.',
+      'The scan service is waking up or unreachable right now. Please tap Try again in a moment, or type the medicine.',
       sourceType,
       0.75,
       'backend_waking',
     );
-  } finally {
-    window.clearTimeout(timeoutId);
   }
 }
 

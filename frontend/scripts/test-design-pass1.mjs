@@ -40,7 +40,6 @@ test('desktop sidebar is viewport-sticky with all 5 labelled groups and 17 scree
     'Safety check',
     'Emergency card',
     'Family and caregivers',
-    'Child routine',
     'Find a doctor',
     'My appointments',
     'Vitals',
@@ -139,7 +138,6 @@ test('global Viewing for bar is removed and PersonChooser appears ONLY on the 9 
     'src/pages/InventoryPage.tsx',
     'src/pages/VitalsPage.tsx',
     'src/pages/ReportsPage.tsx',
-    'src/pages/ChildRoutinePage.tsx',
     'src/pages/HealthProfilePage.tsx',
   ];
   for (const file of withChooser) {

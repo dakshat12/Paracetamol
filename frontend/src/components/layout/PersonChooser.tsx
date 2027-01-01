@@ -7,7 +7,7 @@ interface PersonChooserProps {
 /**
  * Visible inline person chooser rendered in the page header ONLY on screens
  * about one person (Today, Medicines, Safety, Scan, Refills, Vitals, Reports,
- * Child routine, Health profile). Names are always visible as buttons, never
+ * Health profile). Names are always visible as buttons, never
  * hidden inside a dropdown menu.
  */
 export function PersonChooser({ label = 'Person' }: PersonChooserProps) {

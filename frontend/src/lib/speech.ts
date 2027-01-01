@@ -594,17 +594,6 @@ export function buildPageSpeechScript(input: PageSpeechInput): string {
     return `Vitals log for ${personName}. Record blood pressure, blood sugar, weight, heart rate, or temperature readings over time. Share trends with your doctor at your next visit.`;
   }
 
-  // 17. Child routine
-  if (pathname === '/app/child-routine') {
-    if (isHi) {
-      return `${personName} के लिए बच्चों की दिनचर्या। यह सरल दृश्य केवल माता-पिता द्वारा प्रबंधित किया जाता है और बच्चे दवाइयों में बदलाव नहीं कर सकते।`;
-    }
-    if (isMr) {
-      return `${personName} साठी मुलांची दिनचर्या. हे सोपे दृश्य फक्त पालकांकडून व्यवस्थापित केले जाते आणि मुले औषधांमध्ये बदल करू शकत नाहीत.`;
-    }
-    return `Child routine for ${personName}. This simple picture view is managed by a parent, and medicines stay locked so children cannot edit them.`;
-  }
-
   // 18. Insurance
   if (pathname === '/app/insurance') {
     if (isHi) {

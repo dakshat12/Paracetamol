@@ -26,7 +26,10 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      registerType: 'prompt',
       includeAssets: ['apple-touch-icon.png', 'pwa-192.png', 'pwa-512.png'],
       manifest: {
         name: 'Paracetamol — Medication Safety & Adherence',
@@ -53,46 +56,9 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
-        // TODO: code-split routes so the main bundle is smaller
+      injectManifest: {
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-        // Cache ONLY static app shell files. NEVER cache API, Supabase, chat, or scan responses.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        cleanupOutdatedCaches: true,
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [
-          /^\/api/,
-          /^\/rest/,
-          /^\/auth\/v1/,
-          /^\/check/,
-          /^\/chat/,
-          /^\/scan-prescription/,
-          /^\/medicine-info/,
-          /^\/evaluation/,
-          /^\/health/,
-        ],
-        runtimeCaching: [
-          {
-            // Never cache proxied /api/* backend calls
-            urlPattern: /\/api(\/|\?|$)/i,
-            handler: 'NetworkOnly',
-          },
-          {
-            // Never cache Supabase REST, Auth, or RPC responses
-            urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
-            handler: 'NetworkOnly',
-          },
-          {
-            // Never cache FastAPI safety checks, chatbot streams, prescription scans, or AI medicine info
-            urlPattern: /\/(check|chat|chat\/stream|scan-prescription|medicine-info|evaluation|health)(\/|\?|$)/i,
-            handler: 'NetworkOnly',
-          },
-          {
-            // Never cache localhost or Render FastAPI backend responses
-            urlPattern: /^https?:\/\/((localhost|127\.0\.0\.1):8000|.*\.onrender\.com)\/.*/i,
-            handler: 'NetworkOnly',
-          },
-        ],
       },
     }),
   ],

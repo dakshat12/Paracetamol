@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WifiOff } from 'lucide-react';
 import { useDemoFamily } from '../../context/DemoFamilyContext';
 import { useDoseLogs } from '../../context/DoseLogContext';
 import {
-  NOTIFICATION_PREF_STORAGE_KEY,
   OFFLINE_SNAPSHOT_UPDATED_EVENT,
   buildOfflineSnapshot,
   formatSnapshotTimestamp,
-  getBrowserNotificationState,
   readOfflineSnapshot,
   saveOfflineSnapshot,
 } from '../../lib/remindersAndOffline';
@@ -23,7 +21,6 @@ export function OfflineBanner() {
   const [lastUpdatedIso, setLastUpdatedIso] = useState<string | null>(
     () => readOfflineSnapshot()?.updatedAt ?? null,
   );
-  const notifiedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -54,44 +51,6 @@ export function OfflineBanner() {
     saveOfflineSnapshot(snapshot);
     setLastUpdatedIso(snapshot.updatedAt);
   }, [isOnline, activeProfile, todayDateKey, getTodayStatesForProfile, isSignedInMode]);
-
-  // In-tab dose reminder check (runs once per minute while app tab is open & enabled)
-  useEffect(() => {
-    const checkDueDoses = () => {
-      if (getBrowserNotificationState() !== 'granted') return;
-      try {
-        if (localStorage.getItem(NOTIFICATION_PREF_STORAGE_KEY) !== 'true') return;
-      } catch {
-        return;
-      }
-
-      const now = new Date();
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
-      const todayStates = getTodayStatesForProfile(activeProfile.id);
-
-      for (const state of todayStates) {
-        if (state.status !== 'pending' && state.status !== 'snoozed') continue;
-        const diff = nowMinutes - state.dose.scheduledMinutes;
-        if (diff >= 0 && diff <= 5) {
-          const dedupeKey = `${todayDateKey}:${state.dose.id}`;
-          if (notifiedIdsRef.current.has(dedupeKey)) continue;
-          notifiedIdsRef.current.add(dedupeKey);
-          try {
-            new Notification(`Time for ${state.dose.medicineName}`, {
-              body: `${activeProfile.shortName}: ${state.dose.foodInstruction} (${state.dose.timeLabel})`,
-              tag: dedupeKey,
-            });
-          } catch {
-            // Browser blocked constructor in this context
-          }
-        }
-      }
-    };
-
-    checkDueDoses();
-    const timer = window.setInterval(checkDueDoses, 60_000);
-    return () => window.clearInterval(timer);
-  }, [activeProfile.id, activeProfile.shortName, getTodayStatesForProfile, todayDateKey]);
 
   if (isOnline) return null;
 

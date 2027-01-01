@@ -18,7 +18,6 @@ import {
   Pill,
   ScanLine,
   ShieldAlert,
-  Smile,
   Stethoscope,
   User,
   Users,
@@ -130,13 +129,6 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Users,
       },
       {
-        to: '/app/child-routine',
-        label: 'Child routine',
-        homeTitle: 'Child routine',
-        description: 'Parent-managed pictures and gentle stickers for kids.',
-        icon: Smile,
-      },
-      {
         to: '/app/doctors',
         label: 'Find a doctor',
         homeTitle: 'Find a doctor',
@@ -232,7 +224,7 @@ export const HOME_QUICK_ACTIONS: NavItem[] = [
   NAV_GROUPS[0].items[0], // Today
   NAV_GROUPS[1].items[0], // Safety check
   NAV_GROUPS[0].items[2], // Scan a prescription
-  NAV_GROUPS[2].items[2], // Find a doctor
+  NAV_GROUPS[2].items[1], // Find a doctor
 ];
 
 export interface MobileTabItem {
